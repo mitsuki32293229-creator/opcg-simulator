@@ -75,7 +75,8 @@ class PeerRoom {
 export const randCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
 
 export class Link {
-  constructor(named) {
+  constructor(named, fast = false) {
+    this.fast = fast; // P2P は 4KB 制限や送信回数制限がないので大きく速く送る
     this.r = named; this.handlers = []; this.buf = new Map(); this.q = []; this.low = []; this.timer = null;
     this.unsub = named.on('net', (m) => this.onMsg(m), (e) => this.onError?.(e));
   }
@@ -83,7 +84,7 @@ export class Link {
   on(fn) { this.handlers.push(fn); }
   send(to, obj, low = false) {
     const s = JSON.stringify(obj);
-    const size = /^[\x20-\x7e]*$/.test(s) ? 3000 : 1000;
+    const size = this.fast ? 60000 : /^[\x20-\x7e]*$/.test(s) ? 3000 : 1000;
     const id = Math.random().toString(36).slice(2, 10);
     const n = Math.ceil(s.length / size) || 1;
     for (let i = 0; i < n; i++) (low ? this.low : this.q).push({ k: 'c', m: id, i, n, to, p: s.slice(i * size, (i + 1) * size) });
@@ -92,9 +93,9 @@ export class Link {
   pump() {
     if (this.timer) return;
     const tick = () => {
-      let b = 4;
+      let b = this.fast ? 40 : 4;
       while (b-- > 0 && this.q.length) this.r.emit('net', this.q.shift()).catch(() => {});
-      for (let k = 0; k < 2 && this.low.length; k++) this.r.emit('net', this.low.shift()).catch(() => {});
+      for (let k = 0; k < (this.fast ? 10 : 2) && this.low.length; k++) this.r.emit('net', this.low.shift()).catch(() => {});
       this.timer = (this.q.length || this.low.length) ? setTimeout(tick, 200) : null;
     };
     tick();

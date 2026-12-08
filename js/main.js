@@ -73,11 +73,11 @@ function cardDetail(card, inst, g) {
     + (inst?.don ? `<div>付与ドン!!:${inst.don}</div>` : '')
     + `<div style="margin-top:6px">${esc(t || '(効果なし)')}</div>`;
 }
-function bindTooltip(root, lookup) {
+function bindTooltip(root, lookup, db = DB) {
   root.querySelectorAll('.card[data-id]').forEach((el) => {
     el.addEventListener('mouseenter', () => {
-      const card = DB.get(el.dataset.id); if (!card) return;
       const r = lookup ? lookup(el) : {};
+      const card = r.inst?.card || db.get(el.dataset.id); if (!card) return;
       tip.innerHTML = cardDetail(card, r.inst, r.g); tip.hidden = false;
       const b = el.getBoundingClientRect();
       tip.style.left = Math.min(b.right + 8, innerWidth - 310) + 'px'; tip.style.top = Math.max(8, Math.min(b.top, innerHeight - 200)) + 'px';
@@ -415,7 +415,7 @@ async function hostOnline(nick, deck) {
   const code = randCode();
   let named;
   try { named = await room.join('opcg-' + code, 'host'); } catch (e) { return renderOnline(`<p class="err">部屋を作れませんでした(${esc(e?.message || e?.code || '')})。</p>`); }
-  const link = new Link(named);
+  const link = new Link(named, room.kind === 'p2p');
   const lendable = allDecks().filter((d) => validateDeck(d, DB).length === 0).slice(0, 20);
   named.presence({ role: 'host', nick, decks: lendable.map((d) => d.name.slice(0, 40)) }).catch(() => {});
   let guest = null, token = null, g = null, ui = null, remote = null, sent = new Set(), dcTimer = null, viewTimer = null, viewSeq = 0, guestNick = '';
@@ -452,6 +452,12 @@ async function hostOnline(nick, deck) {
   }
 
   link.on((m, from) => {
+    if (m.t === 'pool?') {
+      if (g || (guest && guest !== from)) return;
+      link.send(from, { t: 'pool', cards: CARDS });
+      for (const c of CARDS) { const img = getImage(c.id); if (img) link.send(from, { t: 'img', id: c.id, d: img }, true); }
+      return;
+    }
     if (m.t === 'join') {
       if (g) {
         if (typeof m.token === 'string' && m.token === token) {
@@ -466,7 +472,11 @@ async function hostOnline(nick, deck) {
       const mdb = new Map(DB);
       let gdeck;
       try {
-        if (typeof m.borrow === 'number') {
+        if (m.pooldeck && typeof m.pooldeck === 'object') {
+          gdeck = { leader: String(m.pooldeck.leader || ''), cards: (Array.isArray(m.pooldeck.cards) ? m.pooldeck.cards : []).slice(0, 60).map(String) };
+          const errs = validateDeck(gdeck, DB);
+          if (errs.length) throw new Error(errs[0]);
+        } else if (typeof m.borrow === 'number') {
           const d = lendable[m.borrow]; if (!d) throw new Error('借りるデッキが見つかりません');
           gdeck = { leader: d.leader, cards: [...d.cards] };
         } else {
@@ -511,7 +521,7 @@ async function guestOnline(nick, code, myDecks) {
   if (!room) return renderOnline('<p class="err">オンライン対戦を使えません。</p>');
   let named;
   try { named = await room.join('opcg-' + code, 'guest'); } catch (e) { return renderOnline(`<p class="err">部屋に入れませんでした(${esc(e?.message || e?.code || '')})。</p>`); }
-  const link = new Link(named);
+  const link = new Link(named, room.kind === 'p2p');
   named.presence({ role: 'guest', nick }).catch(() => {});
   let tokenKey = 'opcg_tok_' + code, token;
   try { token = sessionStorage.getItem(tokenKey); } catch {}
@@ -529,35 +539,58 @@ async function guestOnline(nick, code, myDecks) {
   host = hp.peer;
   const hostNick = String(hp.presence.nick || 'ホスト').slice(0, 16);
   const hostDecks = (Array.isArray(hp.presence.decks) ? hp.presence.decks : []).map((x) => String(x).slice(0, 40)).slice(0, 20);
-  app.innerHTML = `<div class="menu panel" style="text-align:left"><h2>部屋 ${esc(code)}(ホスト:${esc(hostNick)})</h2>
+  let pool = null, poolDb = null, poolDeck = null, poolImgs = 0;
+  link.send(host, { t: 'pool?' });
+  const lobby = (msg = '') => {
+    app.innerHTML = `<div class="menu panel" style="text-align:left"><h2>部屋 ${esc(code)}(ホスト:${esc(hostNick)})</h2>
     <p>使うデッキ<br><select id="gdeck" style="width:100%">
       ${myDecks.map((d, i) => `<option value="m${i}">自分のデッキ:${esc(d.name)}</option>`).join('')}
+      <option value="pool" ${pool ? '' : 'disabled'}>ホストのカードでデッキを組む${pool ? `(${pool.length}枚から選ぶ)` : '(カード一覧を受信中…)'}</option>
       ${hostDecks.map((n, i) => `<option value="h${i}">ホストのデッキを借りる:${esc(n)}</option>`).join('')}</select></p>
-    <button class="primary" id="go">このデッキで参加する</button><button id="back">やめる</button><p id="gstat"></p></div>`;
-  app.querySelector('#back').onclick = () => go('online');
-  app.querySelector('#go').onclick = () => {
-    const v = app.querySelector('#gdeck').value; if (!v) return;
-    let msg;
-    if (v[0] === 'h') msg = { t: 'join', nick, token, borrow: +v.slice(1) };
-    else {
-      const d = myDecks[+v.slice(1)];
-      const ids = [...new Set([d.leader, ...d.cards])];
-      msg = { t: 'join', nick, token, deck: { leader: d.leader, cards: d.cards }, defs: ids.map((id) => DB.get(id)) };
-      for (const id of ids) { const img = getImage(id); if (img) { setTempImage('g:' + id, img); link.send(host, { t: 'img', id, d: img }, true); } }
-    }
-    link.send(host, msg);
-    app.querySelector('#gstat').textContent = 'ホストの応答を待っています…';
-    app.querySelector('#go').disabled = true;
+    <button class="primary" id="go">次へ</button><button id="back">やめる</button><p id="gstat">${msg}</p></div>`;
+    app.querySelector('#back').onclick = () => go('online');
+    app.querySelector('#go').onclick = () => {
+      const v = app.querySelector('#gdeck').value; if (!v) return;
+      if (v === 'pool') return poolBuilder();
+      let msg;
+      if (v[0] === 'h') msg = { t: 'join', nick, token, borrow: +v.slice(1) };
+      else {
+        const d = myDecks[+v.slice(1)];
+        const ids = [...new Set([d.leader, ...d.cards])];
+        msg = { t: 'join', nick, token, deck: { leader: d.leader, cards: d.cards }, defs: ids.map((id) => DB.get(id)) };
+        for (const id of ids) { const img = getImage(id); if (img) { setTempImage('g:' + id, img); link.send(host, { t: 'img', id, d: img }, true); } }
+      }
+      sendJoin(msg);
+    };
   };
+  const sendJoin = (msg) => {
+    link.send(host, msg);
+    const st = app.querySelector('#gstat'); if (st) st.textContent = 'ホストの応答を待っています…';
+    const b = app.querySelector('#go') || app.querySelector('#use'); if (b) b.disabled = true;
+  };
+  const poolBuilder = () => renderBuilder({
+    cards: pool, db: poolDb, deck: poolDeck || { name: 'ホストのカードのデッキ', leader: null, cards: [] },
+    note: `ホスト(${hostNick})が登録しているカードで組んでいます。このデッキはこの対戦だけで使い、あなたのブラウザには保存されません。画像は届いたものから表示されます(${poolImgs}枚受信済み)。`,
+    onBack: () => lobby(),
+    onUse: (deck) => { poolDeck = deck; sendJoin({ t: 'join', nick, token, pooldeck: { leader: deck.leader, cards: deck.cards } }); },
+  });
+  current = { cleanup: close };
+  lobby();
 
   link.on((m, from) => {
     if (from !== host) return;
     if (m.t === 'full') { close(); renderOnline('<p class="err">この部屋は満員です。</p>'); }
-    else if (m.t === 'reject') { const s = app.querySelector('#gstat'); if (s) s.textContent = '参加できませんでした:' + String(m.why || ''); const b = app.querySelector('#go'); if (b) b.disabled = false; }
+    else if (m.t === 'reject') lobby(`<span class="err">参加できませんでした:${esc(String(m.why || ''))}</span>`);
+    else if (m.t === 'pool' && Array.isArray(m.cards) && !ui) {
+      pool = []; poolDb = new Map();
+      for (const def of m.cards.slice(0, 2000)) { try { const c = sanitizeDef(def, String(def.id).slice(0, 40)); if (!poolDb.has(c.id)) { pool.push(c); poolDb.set(c.id, c); } } catch {} }
+      const sel = app.querySelector('#gdeck option[value="pool"]');
+      if (sel) { sel.disabled = false; sel.textContent = `ホストのカードでデッキを組む(${pool.length}枚から選ぶ)`; }
+    }
     else if (m.t === 'start') {
       if (!ui) ui = newBattleUi({ oppLabel: hostNick, onResign: () => link.send(host, { t: 'resign' }) });
       ui.banner = `<span class="ok">オンライン対戦中(部屋 ${esc(code)})</span>`;
-    } else if (m.t === 'img' && typeof m.id === 'string') { setTempImage(m.id.slice(0, 44), m.d); ui?.render(); }
+    } else if (m.t === 'img' && typeof m.id === 'string') { setTempImage(m.id.slice(0, 44), m.d); poolImgs++; ui?.render(); }
     else if (m.t === 'view' && ui && Number(m.seq) > lastSeq) {
       lastSeq = Number(m.seq);
       for (const [id, def] of Object.entries(m.defs || {})) { try { defs.set(id, sanitizeDef(def, id)); } catch {} }
@@ -592,28 +625,30 @@ async function guestOnline(nick, code, myDecks) {
 }
 
 // ---------------- デッキ構築 ----------------
-function renderBuilder() {
+// opts.cards/opts.db を渡すと、そのカードで組む(オンライン対戦でホストのカードを使うとき)。opts.onUse があれば保存の代わりに「このデッキで参加」
+function renderBuilder(opts = {}) {
+  const PCARDS = opts.cards || CARDS, PDB = opts.db || DB, guestMode = !!opts.onUse;
   const st = { deck: { name: '新しいデッキ', leader: null, cards: [] }, color: '', type: '', cost: '', q: '', msg: '' };
-  const saved = loadDecks();
-  if (saved.length) st.deck = structuredClone(saved[0]);
+  const saved = guestMode ? [] : loadDecks();
+  if (opts.deck) st.deck = structuredClone(opts.deck); else if (saved.length) st.deck = structuredClone(saved[0]);
 
   function draw() {
     const d = st.deck;
-    const leader = d.leader && DB.get(d.leader);
+    const leader = d.leader && PDB.get(d.leader);
     const counts = {}; d.cards.forEach((id) => { counts[id] = (counts[id] || 0) + 1; });
-    const leaders = CARDS.filter((c) => c.type === 'leader');
-    const pool = CARDS.filter((c) => c.type !== 'leader'
+    const leaders = PCARDS.filter((c) => c.type === 'leader');
+    const pool = PCARDS.filter((c) => c.type !== 'leader'
       && (!leader || c.colors.some((col) => leader.colors.includes(col)))
       && (!st.color || c.colors.includes(st.color)) && (!st.type || c.type === st.type)
       && (st.cost === '' || (st.cost === '7' ? c.cost >= 7 : c.cost === +st.cost))
       && (!st.q || c.name.includes(st.q) || effectText(c).includes(st.q)))
       .sort((a, b) => a.cost - b.cost || a.id.localeCompare(b.id));
-    const errs = validateDeck(d, DB);
-    const curve = Array.from({ length: 8 }, (_, i) => d.cards.filter((id) => { const c = DB.get(id); return c && (i === 7 ? c.cost >= 7 : c.cost === i); }).length);
+    const errs = validateDeck(d, PDB);
+    const curve = Array.from({ length: 8 }, (_, i) => d.cards.filter((id) => { const c = PDB.get(id); return c && (i === 7 ? c.cost >= 7 : c.cost === i); }).length);
     const maxC = Math.max(1, ...curve);
-    const list = Object.entries(counts).map(([id, n]) => ({ c: DB.get(id) || { id, name: '不明:' + id, cost: 99 }, n })).sort((a, b) => a.c.cost - b.c.cost || a.c.id.localeCompare(b.c.id));
-    const savedDecks = loadDecks();
-    const pre = prebuiltDecks(CARDS);
+    const list = Object.entries(counts).map(([id, n]) => ({ c: PDB.get(id) || { id, name: '不明:' + id, cost: 99 }, n })).sort((a, b) => a.c.cost - b.c.cost || a.c.id.localeCompare(b.c.id));
+    const savedDecks = guestMode ? [] : loadDecks();
+    const pre = prebuiltDecks(PCARDS);
 
     app.innerHTML = `<div class="builder">
       <div>
@@ -628,7 +663,7 @@ function renderBuilder() {
             <input id="fQ" placeholder="名前・効果で検索" value="${esc(st.q)}">
             <span class="muted">クリックで追加 / 右クリックで1枚減らす</span>
           </div>
-          ${!CARDS.length ? NO_CARDS() : leaders.length ? (leader ? '' : '<p class="muted">リーダーを選ぶと、同じ色のカードだけが表示されます。</p>') : '<p class="err">リーダーカードが登録されていません。カードデータ画面で種類「リーダー」のカードを追加してください。</p>'}
+          ${!PCARDS.length ? NO_CARDS() : leaders.length ? (leader ? '' : '<p class="muted">リーダーを選ぶと、同じ色のカードだけが表示されます。</p>') : '<p class="err">リーダーカードが登録されていません。カードデータ画面で種類「リーダー」のカードを追加してください。</p>'}
           <div class="pool">${pool.map((c) => `<div class="wrap">${cardHtml(c)}${counts[c.id] ? `<span class="cnt">${counts[c.id]}</span>` : ''}</div>`).join('')}</div>
         </div>
       </div>
@@ -643,26 +678,29 @@ function renderBuilder() {
         <div style="margin-top:18px">${list.map(({ c, n }) => `<div class="row"><span class="muted">${c.cost}</span><span class="nm">${esc(c.name)}</span><b>×${n}</b>
           <button data-add="${esc(c.id)}">+</button><button data-rm="${esc(c.id)}">−</button></div>`).join('') || '<p class="muted">カードがありません</p>'}</div>
         ${errs.length ? errs.map((e) => `<div class="err">・${esc(e)}</div>`).join('') : '<div class="ok">✓ 対戦に使えるデッキです</div>'}
-        <div style="margin-top:10px">
+        ${guestMode ? `<div style="margin-top:10px"><button class="primary" id="use" ${errs.length ? 'disabled' : ''}>このデッキで参加する</button><button id="back">やめる</button><button id="auto">自動で50枚に</button><button id="clear">クリア</button></div>
+          <p class="muted">${esc(opts.note || '')}</p>` : `<div style="margin-top:10px">
           <button class="primary" id="save">保存</button><button id="new">新規</button><button id="auto">自動で50枚に</button><button id="clear">クリア</button><button id="del">削除</button>
         </div>
         <div style="margin-top:6px"><button id="exp">エクスポート</button><button id="imp">インポート</button></div>
         <div class="${st.msgErr ? 'err' : 'ok'}">${esc(st.msg)}</div>
-        <textarea id="io" style="width:100%;height:90px;margin-top:6px" placeholder="デッキのJSONをここに貼り付けてインポート"></textarea>
+        <textarea id="io" style="width:100%;height:90px;margin-top:6px" placeholder="デッキのJSONをここに貼り付けてインポート"></textarea>`}
       </div>
     </div>`;
 
-    bindTooltip(app); bindGo2();
+    bindTooltip(app, null, PDB); bindGo2();
     app.querySelectorAll('.pool .card').forEach((el) => {
-      const c = DB.get(el.dataset.id);
+      const c = PDB.get(el.dataset.id);
       el.addEventListener('click', () => {
-        if (c.type === 'leader') { d.leader = c.id; d.cards = d.cards.filter((id) => DB.get(id)?.colors.some((col) => c.colors.includes(col))); }
+        if (c.type === 'leader') { d.leader = c.id; d.cards = d.cards.filter((id) => PDB.get(id)?.colors.some((col) => c.colors.includes(col))); }
         else add(c.id);
         draw();
       });
       el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (c.type !== 'leader') { rm(c.id); draw(); } });
     });
-    const on = (id, ev, fn) => app.querySelector(id).addEventListener(ev, fn);
+    const on = (id, ev, fn) => app.querySelector(id)?.addEventListener(ev, fn);
+    on('#use', 'click', () => opts.onUse({ leader: d.leader, cards: [...d.cards], name: d.name }));
+    on('#back', 'click', () => opts.onBack?.());
     on('#fColor', 'change', (e) => { st.color = e.target.value; draw(); });
     on('#fType', 'change', (e) => { st.type = e.target.value; draw(); });
     on('#fCost', 'change', (e) => { st.cost = e.target.value; draw(); });
@@ -685,7 +723,7 @@ function renderBuilder() {
     on('#clear', 'click', () => { d.cards = []; draw(); });
     on('#auto', 'click', () => {
       if (!leader) { st.msg = '先にリーダーを選んでください'; st.msgErr = true; draw(); return; }
-      const cand = CARDS.filter((c) => c.type !== 'leader' && c.colors.some((col) => leader.colors.includes(col)));
+      const cand = PCARDS.filter((c) => c.type !== 'leader' && c.colors.some((col) => leader.colors.includes(col)));
       let guard = 0;
       while (d.cards.length < DECK_SIZE && guard++ < 1000) { const c = cand[Math.floor(Math.random() * cand.length)]; if (!c) break; add(c.id); }
       draw();
