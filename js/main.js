@@ -732,8 +732,18 @@ function renderCardData(tab = 'list', editId = null) {
     <h2>カードデータの管理 <span class="muted">(現在 ${CARDS.length} 枚 / このブラウザに保存)</span></h2>
     <div style="margin-bottom:10px">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'primary' : ''}">${l}</button>`).join('')}
 </div>
+    <details class="guide" ${CARDS.length < 51 ? 'open' : ''}><summary><b>カードの追加のしかた(はじめての方へ)</b></summary>
+      <ol>
+        <li><b>まずは「画像から読み取り」がおすすめ</b>:カードの写真やスクショを選んで「読み取る」を押すだけで、名前・コスト・パワーなどが表に入ります。<button data-tab="image">画像から読み取りへ</button></li>
+        <li><b>表を確認して直す</b>:黄色の欄は自信がない項目です。数字や名前を確認し、「チェックした行をカードデータに追加」を押します。<b>効果の欄は空のままで大丈夫</b>です(効果の文章は「効果テキスト」に入り、カードの説明として表示されます)。</li>
+        <li><b>デッキを組む</b>:リーダー1枚+同じ色のカード50枚(同じカードは4枚まで)をデッキ構築画面で組めば対戦できます。<button data-go2="builder">デッキ構築へ</button></li>
+      </ol>
+      <p class="muted">ほかの方法:スプレッドシートでまとめて作るなら「CSV 読み込み・書き出し」、1枚ずつ手で入力・修正するなら「カード一覧・入力フォーム」。<br>
+      「自動処理する効果」は上級者向けの任意項目です。ここに書いた効果だけが対戦中に自動で実行されます(書かなくても、ブロッカーや速攻などのキーワードは「キーワード」欄で自動処理されます)。</p>
+    </details>
     <div id="tabBody"></div></div>`;
   app.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => renderCardData(b.dataset.tab)));
+  bindGo2();
   const body = app.querySelector('#tabBody');
   if (tab === 'csv') csvTab(body);
   else if (tab === 'json') jsonTab(body);

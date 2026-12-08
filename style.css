@@ -117,3 +117,6 @@ img.thumb { width: 36px; height: 50px; object-fit: cover; border-radius: 3px; di
 .banner { background: #3b1d1d; border: 1px solid #a33; border-radius: 6px; padding: 4px 8px; margin-bottom: 6px; }
 .banner.ok { background: #1d3b25; border-color: #3a7; }
 .code { font-size: 44px; font-weight: bold; letter-spacing: 6px; color: #ffd54f; margin: 6px 0 12px; font-family: monospace; }
+.guide { background: #1b3352; border: 1px solid #3a6496; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+.guide ol { margin: 6px 0; padding-left: 20px; line-height: 1.7; }
+.guide li button { padding: 2px 8px; font-size: 12px; }
