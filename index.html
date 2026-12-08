@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>海賊カードバトル シミュレーター</title>
+<meta name="claude:search" content="ワンピースカードゲームのルールで遊べるブラウザ用の対戦カードゲームシミュレーター。CPUと対戦でき、フェイズ進行やバトル処理は自動で行われる。デッキ構築画面でリーダーと50枚のデッキを組み、カードデータをJSONで差し替えられる。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>海賊カードバトル シミュレーター</h1>
+  <nav>
+    <button data-go="menu">メニュー</button>
+    <button data-go="setup">CPU対戦</button>
+    <button data-go="online">オンライン対戦</button>
+    <button data-go="builder">デッキ構築</button>
+    <button data-go="carddata">カードデータ</button>
+  </nav>
+</header>
+<main id="app"></main>
+<div id="tooltip" hidden></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
