@@ -1,4 +1,4 @@
-import { effectText, KEYWORD_LABEL, COLORS } from './cards.js';
+import { effectText, KEYWORD_LABEL, COLORS, normColors } from './cards.js';
 import { Game } from './engine.js';
 import { CpuController } from './ai.js';
 import { cardsFromCSV, cardsToCSV, rowToCard, effectsToString, parseEffects } from './csv.js';
@@ -30,7 +30,7 @@ function loadCards() {
   } catch {}
   return [];
 }
-function normalize(c) { return { keywords: [], effects: [], counter: 0, cost: 0, power: 0, colors: [], ...c }; }
+function normalize(c) { const x = { keywords: [], effects: [], counter: 0, cost: 0, power: 0, colors: [], ...c }; x.colors = normColors(x.colors); return x; }
 function setCards(list) { CARDS = list.map(normalize); DB = new Map(CARDS.map((c) => [c.id, c])); }
 const NO_CARDS = () => `<div class="panel notice"><b>カードがまだ登録されていません。</b><br>「カードデータ」画面で、カード画像の読み取り・CSVの読み込み・入力フォームからカードを追加してください。対戦するには、リーダー1枚と同じ色のカード50枚(同名4枚まで)が必要です。<br><button class="primary" data-go2="carddata">カードデータ画面へ</button></div>`;
 const bindGo2 = () => app.querySelectorAll('[data-go2]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go2)));
@@ -661,7 +661,7 @@ function renderBuilder(opts = {}) {
     const counts = {}; d.cards.forEach((id) => { counts[id] = (counts[id] || 0) + 1; });
     const leaders = PCARDS.filter((c) => c.type === 'leader');
     const pool = PCARDS.filter((c) => c.type !== 'leader'
-      && (!leader || c.colors.some((col) => leader.colors.includes(col)))
+      && (!leader || st.allColors || !leader.colors.length || c.colors.some((col) => leader.colors.includes(col)))
       && (!st.color || c.colors.includes(st.color)) && (!st.type || c.type === st.type)
       && (st.cost === '' || (st.cost === '7' ? c.cost >= 7 : c.cost === +st.cost))
       && (!st.q || c.name.includes(st.q) || effectText(c).includes(st.q)))
@@ -686,7 +686,7 @@ function renderBuilder(opts = {}) {
             <input id="fQ" placeholder="名前・効果で検索" value="${esc(st.q)}">
             <span class="muted">${TOUCH ? 'タップで追加 / 長押しで詳細 / 減らすのは右のリストの −' : 'クリックで追加 / 右クリックで1枚減らす'}</span>
           </div>
-          ${!PCARDS.length ? NO_CARDS() : leaders.length ? (leader ? '' : '<p class="muted">リーダーを選ぶと、同じ色のカードだけが表示されます。</p>') : '<p class="err">リーダーカードが登録されていません。カードデータ画面で種類「リーダー」のカードを追加してください。</p>'}
+          ${!PCARDS.length ? NO_CARDS() : leaders.length ? (leader ? `<p class="muted">リーダーの色(${esc(leader.colors.join('・') || 'なし')})のカードを表示中 <label class="chk"><input type="checkbox" id="allc" ${st.allColors ? 'checked' : ''}>色に関係なく全部表示</label></p>${!pool.length && !st.allColors ? `<p class="err">この色のカードがありません。登録したカードの「色」がリーダーと合っているか確認するか、「色に関係なく全部表示」を使ってください(色が違うカードはデッキに入れても対戦には使えません)。</p>` : ''}` : '<p class="muted">リーダーを選ぶと、同じ色のカードだけが表示されます。</p>') : '<p class="err">リーダーカードが登録されていません。カードデータ画面で種類「リーダー」のカードを追加してください。</p>'}
           <div class="pool">${pool.map((c) => `<div class="wrap">${cardHtml(c)}${counts[c.id] ? `<span class="cnt">${counts[c.id]}</span>` : ''}</div>`).join('')}</div>
         </div>
       </div>
@@ -724,6 +724,7 @@ function renderBuilder(opts = {}) {
     const on = (id, ev, fn) => app.querySelector(id)?.addEventListener(ev, fn);
     on('#use', 'click', () => opts.onUse({ leader: d.leader, cards: [...d.cards], name: d.name }));
     on('#back', 'click', () => opts.onBack?.());
+    on('#allc', 'change', (e) => { st.allColors = e.target.checked; draw(); });
     on('#fColor', 'change', (e) => { st.color = e.target.value; draw(); });
     on('#fType', 'change', (e) => { st.type = e.target.value; draw(); });
     on('#fCost', 'change', (e) => { st.cost = e.target.value; draw(); });

@@ -1,5 +1,5 @@
 // CSV ⇔ カードデータ変換
-import { KEYWORD_LABEL } from './cards.js';
+import { KEYWORD_LABEL, normColors } from './cards.js';
 
 export const CSV_COLUMNS = ['id', 'name', 'type', 'colors', 'cost', 'power', 'counter', 'life', 'keywords', 'traits', 'effects', 'text'];
 
@@ -96,7 +96,7 @@ export function rowToCard(r) {
   if (!r.id?.trim()) throw new Error('id が空です');
   if (!r.name?.trim()) throw new Error('name が空です');
   if (!type) throw new Error(`type が不明です: "${r.type}"(リーダー/キャラ/イベント/ステージ)`);
-  const colors = list(r.colors);
+  const colors = normColors(list(r.colors).length ? list(r.colors) : [r.colors]);
   if (!colors.length) throw new Error('colors が空です');
   const keywords = list(r.keywords).map((k) => { const v = KW_ALIAS[k]; if (!v) throw new Error(`不明なキーワード: ${k}`); return v; });
   const card = {

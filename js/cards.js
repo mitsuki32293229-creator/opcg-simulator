@@ -52,3 +52,15 @@ export function effectText(card) {
 }
 
 export const COLORS = ['赤', '緑', '青', '紫', '黒', '黄'];
+// 「紫色」「赤緑」「purple」「パープル」などの書き方の揺れを、赤/緑/青/紫/黒/黄 にそろえる
+const COLOR_ALIAS = [['赤', /赤|red|レッド/i], ['緑', /緑|green|グリーン/i], ['青', /青|blue|ブルー/i], ['紫', /紫|purple|パープル/i], ['黒', /黒|black|ブラック/i], ['黄', /黄|yellow|イエロー/i]];
+export function normColors(v) {
+  const parts = (Array.isArray(v) ? v : [v]).map((x) => String(x ?? ''));
+  const out = [];
+  for (const p of parts) {
+    const hits = COLOR_ALIAS.map(([c, re]) => [c, p.search(re)]).filter(([, i]) => i >= 0).sort((a, b) => a[1] - b[1]);
+    if (hits.length) hits.forEach(([c]) => out.includes(c) || out.push(c));
+    else if (p.trim() && !out.includes(p.trim())) out.push(p.trim());
+  }
+  return out;
+}
