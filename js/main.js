@@ -113,7 +113,7 @@ function bindTooltip(root, lookup, db = DB) {
 let current = null;
 const screens = { menu: renderMenu, setup: renderSetup, online: () => renderOnline(), builder: renderBuilder, carddata: renderCardData };
 function go(name, arg) {
-  hideTip();
+  hideTip(); document.body.classList.remove('in-battle');
   if (current?.cleanup) current.cleanup();
   current = null;
   (screens[name] || renderMenu)(arg);
@@ -209,15 +209,15 @@ function newBattleUi(opts) {
       if (g.battle && (g.battle.atk === x || g.battle.tgt === x)) cls += ' target';
       return cardHtml(x.card, { inst: x, g, cls, hidden: hiddenHand });
     };
-    const dons = (p) => `<span class="don-area">ドン!! ${'<span class="don-chip"></span>'.repeat(p.donActive)}${'<span class="don-chip r"></span>'.repeat(p.donRested)}
-      <span class="muted">アクティブ${p.donActive} / レスト${p.donRested} / 残り${p.donDeck}</span></span>`;
-    const info = (p) => `<span>${esc(p.name)}</span><span>ライフ <b>${p.life.length}</b></span><span>デッキ <b>${p.deck.length}</b></span>
-      <span>手札 <b>${p.hand.length}</b></span><span>トラッシュ <b>${p.trash.length}</b></span>${dons(p)}`;
+    const dons = (p) => `<span class="don-area" title="ドン!! アクティブ${p.donActive} / レスト${p.donRested} / ドン!!デッキ残り${p.donDeck}">${'<i class="don-chip"></i>'.repeat(p.donActive)}${'<i class="don-chip r"></i>'.repeat(p.donRested)}<small>${p.donActive}/${p.donActive + p.donRested}</small></span>`;
+    const bar = (p, who) => `<div class="bar"><b class="who">${esc(p.name)}</b>${dons(p)}<span class="stat">手札<b>${p.hand.length}</b></span></div>`;
+    const lifeStack = (p) => `<div class="pile life" title="ライフ ${p.life.length}"><div class="stack">${'<i></i>'.repeat(Math.min(p.life.length, 5))}</div><span>ライフ</span><b>${p.life.length}</b></div>`;
+    const piles = (p) => `<div class="piles"><div class="pile deck"><div class="stack one"><i></i></div><span>デッキ</span><b>${p.deck.length}</b></div><div class="pile trash"><span>トラッシュ</span><b>${p.trash.length}</b></div></div>`;
+    const mat = (p) => `<div class="mat">${lifeStack(p)}<div class="field">${fieldCard(p.leader)}<div class="chars">${p.chars.map((c) => fieldCard(c)).join('') || '<span class="empty">キャラなし</span>'}</div></div>${piles(p)}</div>`;
 
-    let center = (ui.banner ? `<div class="banner ${ui.banner.includes('class="ok"') ? 'ok' : ''}">${ui.banner}</div>` : '') + `<div class="phase">ターン${g.turn}|${g.active === 0 ? 'あなた' : esc(ui.oppLabel)}のターン|${PHASE[g.phase] || g.phase}フェイズ${g.battle ? '|バトル:' + STEP[g.battle.step] + 'ステップ' : ''}</div>`;
-    if (g.battle) center += `<div>「${esc(g.battle.atk.card.name)}」(${g.power(g.battle.atk)}) → 「${esc(g.battle.tgt.card.name)}」(${g.power(g.battle.tgt)})</div>`;
-    if (ui.pendingMain) center += `<div class="muted">自分のカードをクリックして操作。光っている手札は使用可能。アタックはキャラ/リーダーを選んでから赤枠の相手をクリック。</div>
-      <button class="primary" id="endTurn">ターン終了</button>`;
+    let center = (ui.banner ? `<div class="banner ${ui.banner.includes('class="ok"') ? 'ok' : ''}">${ui.banner}</div>` : '') + `<div class="phase"><span class="turn-no">T${g.turn}</span><span class="${g.active === 0 ? 'mine' : 'theirs'}">${g.active === 0 ? 'あなた' : esc(ui.oppLabel)}のターン</span><span>${PHASE[g.phase] || g.phase}${g.battle ? ' › ' + STEP[g.battle.step] : ''}</span></div>`;
+    if (g.battle) center += `<div class="clash"><b>${esc(g.battle.atk.card.name)}</b> <span class="pw">${g.power(g.battle.atk)}</span> ⚔ <b>${esc(g.battle.tgt.card.name)}</b> <span class="pw">${g.power(g.battle.tgt)}</span></div>`;
+    if (ui.pendingMain) center += `<div class="hint">${sel ? '下のボタンで操作するか、赤枠の相手をタップしてアタック' : '光っている手札は使えます。キャラ・リーダーを選ぶとアタックやドン!!付与'}</div><button class="primary end" id="endTurn">ターン終了</button>`;
     else if (!ui.pendingChoice && !ui.pendingConfirm && g.phase !== 'over') center += `<div class="muted">${g.active === 0 ? '処理中…' : esc(ui.oppLabel) + 'が考え中…'}</div>`;
     if (ui.onResign && g.phase !== 'over') center += `<div style="text-align:right"><button id="resign">投了する</button></div>`;
     if (ui.pendingChoice) {
@@ -252,30 +252,33 @@ function newBattleUi(opts) {
       ui._mine = mine;
     }
 
+    if (actions) center += `<div class="panel actions"><div class="sel-name">${esc(selInst.card.name)}</div>${actions}<button id="unsel">選択解除</button></div>`;
     app.innerHTML = `<div class="battle">
       <div class="board">
         <div class="side opp">
-          <div class="info">${info(op)}</div>
-          <div class="hand">${op.hand.map(() => cardHtml({}, { hidden: true, small: true })).join('')}</div>
-          <div class="field"><span class="zone-label">リーダー</span>${fieldCard(op.leader)}<span class="zone-label">キャラ</span><div class="chars">${op.chars.map((c) => fieldCard(c)).join('')}</div></div>
+          ${bar(op)}
+          <div class="hand opp-hand">${op.hand.map(() => '<i class="mini-back"></i>').join('')}</div>
+          ${mat(op)}
         </div>
         <div class="center">${center}</div>
         <div class="side me">
-          <div class="field"><span class="zone-label">リーダー</span>${fieldCard(me.leader)}<span class="zone-label">キャラ</span><div class="chars">${me.chars.map((c) => fieldCard(c)).join('')}</div></div>
-          <div class="info">${info(me)}</div>
+          ${mat(me)}
+          ${bar(me)}
           <div class="hand">${me.hand.map((h) => fieldCard(h)).join('')}</div>
         </div>
       </div>
       <div class="side-panel">
-        <div class="panel detail">${selInst ? cardDetail(selInst.card, selInst, g) : '<span class="muted">カードをクリックで選択 / カーソルで詳細</span>'}</div>
-        ${actions ? `<div class="panel actions">${actions}</div>` : ''}
-        <div class="log" id="log">${g.logs.slice(-200).map((l) => `<div class="${l.msg.startsWith('──') ? 'turn' : ''}">${esc(l.msg)}</div>`).join('')}</div>
+        <div class="panel detail">${selInst ? cardDetail(selInst.card, selInst, g) : `<span class="muted">${TOUCH ? 'カードを長押しで詳細' : 'カードにカーソルを合わせると詳細'}</span>`}</div>
+        <details class="logbox" ${ui.logOpen ?? !matchMedia('(max-width: 900px)').matches ? 'open' : ''}><summary>ログ</summary><div class="log" id="log">${g.logs.slice(-200).map((l) => `<div class="${l.msg.startsWith('──') ? 'turn' : ''}">${esc(l.msg)}</div>`).join('')}</div></details>
       </div>
     </div>
     ${g.phase === 'over' ? `<div class="overlay"><div class="panel"><h2>${g.winner === 0 ? '勝利!' : g.winner === 1 ? '敗北…' : '引き分け'}</h2>
       <p>${esc(ui.overNote || g.logs[g.logs.length - 1]?.msg || '')}</p>${ui.onAgain ? '<button class="primary" id="again">もう一度</button>' : ''}<button id="toMenu">メニューへ</button></div></div>` : ''}`;
 
     const log = app.querySelector('#log'); log.scrollTop = log.scrollHeight;
+    app.querySelector('.logbox').addEventListener('toggle', (e) => { ui.logOpen = e.target.open; if (e.target.open) log.scrollTop = log.scrollHeight; });
+    app.querySelector('#unsel')?.addEventListener('click', () => { ui.selected = null; render(); });
+    document.body.classList.add('in-battle');
     bindTooltip(app, (el) => ({ inst: el.dataset.uid ? findAny(+el.dataset.uid) : null, g }));
     app.querySelector('#endTurn')?.addEventListener('click', () => resolveMain({ type: 'end' }));
     app.querySelector('#skip')?.addEventListener('click', () => resolveChoice(null));
