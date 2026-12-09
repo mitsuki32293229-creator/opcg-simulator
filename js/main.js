@@ -73,12 +73,35 @@ function cardDetail(card, inst, g) {
     + (inst?.don ? `<div>付与ドン!!:${inst.don}</div>` : '')
     + `<div style="margin-top:6px">${esc(t || '(効果なし)')}</div>`;
 }
+// スマホ(ホバーできない端末)では、タップで詳細を出さない。長押しで画面中央に出し、どこかをタップすると閉じる
+const TOUCH = matchMedia('(hover: none)').matches;
+let suppressClick = 0;
+function hideTip() { tip.hidden = true; tip.classList.remove('sheet'); }
+if (TOUCH) {
+  document.addEventListener('pointerdown', (e) => { if (!tip.hidden && !e.target.closest('.card')) hideTip(); }, true);
+  document.addEventListener('click', (e) => { if (Date.now() < suppressClick) { e.stopPropagation(); e.preventDefault(); } }, true);
+  tip.addEventListener('click', hideTip);
+}
 function bindTooltip(root, lookup, db = DB) {
   root.querySelectorAll('.card[data-id]').forEach((el) => {
-    el.addEventListener('mouseenter', () => {
+    const fill = () => {
       const r = lookup ? lookup(el) : {};
-      const card = r.inst?.card || db.get(el.dataset.id); if (!card) return;
-      tip.innerHTML = cardDetail(card, r.inst, r.g); tip.hidden = false;
+      const card = r.inst?.card || db.get(el.dataset.id); if (!card) return false;
+      tip.innerHTML = cardDetail(card, r.inst, r.g); tip.hidden = false; return true;
+    };
+    if (TOUCH) {
+      let timer = null, sx = 0, sy = 0;
+      el.addEventListener('pointerdown', (e) => {
+        hideTip(); sx = e.clientX; sy = e.clientY; clearTimeout(timer);
+        timer = setTimeout(() => { if (fill()) { tip.classList.add('sheet'); tip.style.left = tip.style.top = ''; suppressClick = Date.now() + 700; } }, 450);
+      });
+      el.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 12) clearTimeout(timer); });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => el.addEventListener(ev, () => clearTimeout(timer)));
+      el.addEventListener('contextmenu', (e) => e.preventDefault());
+      return;
+    }
+    el.addEventListener('mouseenter', () => {
+      if (!fill()) return;
       const b = el.getBoundingClientRect();
       tip.style.left = Math.min(b.right + 8, innerWidth - 310) + 'px'; tip.style.top = Math.max(8, Math.min(b.top, innerHeight - 200)) + 'px';
     });
@@ -90,7 +113,7 @@ function bindTooltip(root, lookup, db = DB) {
 let current = null;
 const screens = { menu: renderMenu, setup: renderSetup, online: () => renderOnline(), builder: renderBuilder, carddata: renderCardData };
 function go(name, arg) {
-  tip.hidden = true;
+  hideTip();
   if (current?.cleanup) current.cleanup();
   current = null;
   (screens[name] || renderMenu)(arg);
@@ -170,7 +193,7 @@ function newBattleUi(opts) {
   function render() {
     const g = ui.g;
     if (!g || g.aborted || ui.dead) return;
-    tip.hidden = true;
+    hideTip();
     const me = g.players[0], op = g.players[1];
     const legal = ui.pendingMain ? g.legalActions(0) : [];
     const choiceUids = new Set(ui.pendingChoice ? ui.pendingChoice.req.options.map((o) => o.uid) : []);
@@ -661,7 +684,7 @@ function renderBuilder(opts = {}) {
             <select id="fType"><option value="">全種類</option><option value="character" ${st.type === 'character' ? 'selected' : ''}>キャラ</option><option value="event" ${st.type === 'event' ? 'selected' : ''}>イベント</option></select>
             <select id="fCost"><option value="">全コスト</option>${[0, 1, 2, 3, 4, 5, 6].map((i) => `<option value="${i}" ${st.cost === String(i) ? 'selected' : ''}>${i}</option>`).join('')}<option value="7" ${st.cost === '7' ? 'selected' : ''}>7以上</option></select>
             <input id="fQ" placeholder="名前・効果で検索" value="${esc(st.q)}">
-            <span class="muted">クリックで追加 / 右クリックで1枚減らす</span>
+            <span class="muted">${TOUCH ? 'タップで追加 / 長押しで詳細 / 減らすのは右のリストの −' : 'クリックで追加 / 右クリックで1枚減らす'}</span>
           </div>
           ${!PCARDS.length ? NO_CARDS() : leaders.length ? (leader ? '' : '<p class="muted">リーダーを選ぶと、同じ色のカードだけが表示されます。</p>') : '<p class="err">リーダーカードが登録されていません。カードデータ画面で種類「リーダー」のカードを追加してください。</p>'}
           <div class="pool">${pool.map((c) => `<div class="wrap">${cardHtml(c)}${counts[c.id] ? `<span class="cnt">${counts[c.id]}</span>` : ''}</div>`).join('')}</div>
@@ -696,7 +719,7 @@ function renderBuilder(opts = {}) {
         else add(c.id);
         draw();
       });
-      el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (c.type !== 'leader') { rm(c.id); draw(); } });
+      el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!TOUCH && c.type !== 'leader') { rm(c.id); draw(); } });
     });
     const on = (id, ev, fn) => app.querySelector(id)?.addEventListener(ev, fn);
     on('#use', 'click', () => opts.onUse({ leader: d.leader, cards: [...d.cards], name: d.name }));
