@@ -948,11 +948,11 @@ function csvTab(body) {
       <tr><td>text</td><td>効果テキスト(表示だけ。自動処理しない効果はここへ)</td><td>【登場時】カード1枚を引く。</td></tr>
     </tbody></table>
     <div class="panel" style="margin:10px 0"><b>画像付きバックアップ</b> <span class="muted">CSVには画像が入らないので、画像も含めて残したいときはこちらを使います(カード・画像・保存したデッキをまとめて1つのファイルに保存)。画像は ${imageCount()} 枚保存されています${imgPersistent ? '' : '(このブラウザでは画像を永続保存できないため、閉じると消えます)'}。読み込んでも、今あるカードや画像は上書きされません(同じIDのカードは別IDで追加)。</span><br>
-      <button class="primary" id="bk">バックアップを保存</button> 読み込み <input type="file" id="bkin" accept=".json,application/json"> <span id="bkmsg"></span>
+      <button class="primary" id="bk">バックアップを保存</button> 読み込み <input type="file" id="bkin"> <span id="bkmsg"></span>
       <textarea id="bkout" class="json" style="height:100px;display:none"></textarea></div>
     <details style="margin:8px 0"><summary>effects 列の書き方</summary><pre class="help">${esc(EFFECT_HELP)}</pre></details>
     <div class="panel" style="margin-top:10px">
-      <b>読み込み</b> <input type="file" id="file" accept=".csv,.tsv,.txt,text/csv">
+      <b>読み込み</b> <input type="file" id="file">
       <label class="chk"><input type="radio" name="mode" value="merge" checked>今のカードに追加(同じIDがあっても上書きしません)</label>
       <label class="chk"><input type="radio" name="mode" value="replace">全部置き換え</label>
       <textarea class="json" id="csv" style="height:260px" placeholder="ここにCSVを貼り付けるか、上でファイルを選んでください"></textarea>
