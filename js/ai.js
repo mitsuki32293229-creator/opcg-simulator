@@ -19,7 +19,7 @@ const value = (x) => x.card.cost * 1000 + x.card.power / 10;
 function decideMain(g, pi) {
   const p = g.players[pi], o = g.players[1 - pi];
   const acts = g.legalActions(pi);
-  const byUid = (uid) => [...p.hand, p.leader, ...p.chars].find((x) => x.uid === uid);
+  const byUid = (uid) => [...p.hand, p.leader, ...p.chars, p.stage].find((x) => x && x.uid === uid);
 
   // 1) カードを出す(コストの高いものから)
   const plays = acts.filter((a) => a.type === 'play').map((a) => ({ a, c: byUid(a.uid) })).filter(({ c }) => {
@@ -27,6 +27,7 @@ function decideMain(g, pi) {
       const e = c.card.effects.find((e) => e.when === 'main');
       return e.actions.every((ac) => usefulAction(g, pi, ac));
     }
+    if (c.card.type === 'stage') return !p.stage;
     if (p.chars.length >= 5) { const min = Math.min(...p.chars.map((x) => x.card.cost)); return c.card.cost >= min + 2; }
     return true;
   }).sort((x, y) => y.c.card.cost - x.c.card.cost || x.c.card.counter - y.c.card.counter);

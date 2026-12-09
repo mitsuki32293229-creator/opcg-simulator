@@ -33,7 +33,7 @@ export class Game {
       index: i, name,
       leader: this.inst(this.card(d.leader), i),
       deck: shuffle(d.cards.map((id) => this.inst(this.card(id), i))),
-      hand: [], life: [], trash: [], chars: [],
+      hand: [], life: [], trash: [], chars: [], stage: null,
       donDeck: 10, donActive: 0, donRested: 0, turns: 0,
     };
   }
@@ -47,9 +47,9 @@ export class Game {
     if (this.active === x.owner) p += x.don * 1000;
     return p;
   }
-  onField(x) { const p = this.players[x.owner]; return p.leader === x || p.chars.includes(x); }
+  onField(x) { const p = this.players[x.owner]; return p.leader === x || p.chars.includes(x) || p.stage === x; }
   findOnField(uid) {
-    for (const p of this.players) { if (p.leader.uid === uid) return p.leader; const c = p.chars.find((c) => c.uid === uid); if (c) return c; }
+    for (const p of this.players) { if (p.leader.uid === uid) return p.leader; const c = p.chars.find((c) => c.uid === uid); if (c) return c; if (p.stage?.uid === uid) return p.stage; }
     return null;
   }
   has(x, kw) { return (x.card.keywords || []).includes(kw); }
@@ -85,7 +85,7 @@ export class Game {
         }
       }
       for (const p of this.players) {
-        for (let i = 0; i < p.leader.card.life; i++) p.life.push(p.deck.pop());
+        for (let i = 0; i < p.leader.card.life && p.deck.length; i++) p.life.push(p.deck.pop());
       }
       this.update();
       while (true) {
@@ -109,6 +109,7 @@ export class Game {
     // リフレッシュフェイズ
     this.phase = 'refresh';
     for (const x of [p.leader, ...p.chars]) { p.donActive += x.don; x.don = 0; x.rested = false; x.used = {}; }
+    if (p.stage) { p.stage.rested = false; p.stage.used = {}; }
     p.donActive += p.donRested; p.donRested = 0;
     // ドローフェイズ(先攻1ターン目はドローしない)
     this.phase = 'draw';
@@ -159,9 +160,10 @@ export class Game {
     const acts = [];
     for (const h of p.hand) {
       if (h.card.cost > p.donActive) continue;
-      if (h.card.type === 'character') acts.push({ type: 'play', uid: h.uid });
+      if (h.card.type === 'character' || h.card.type === 'stage') acts.push({ type: 'play', uid: h.uid });
       if (h.card.type === 'event' && h.card.effects.some((e) => e.when === 'main')) acts.push({ type: 'play', uid: h.uid });
     }
+    if (p.stage) for (const { i } of this.activatable(pi, p.stage)) acts.push({ type: 'activate', uid: p.stage.uid, effect: i });
     for (const x of [p.leader, ...p.chars]) {
       if (p.donActive > 0) acts.push({ type: 'attachDon', uid: x.uid, n: 1 });
       if (this.canAttack(pi, x)) for (const t of this.attackTargets(pi)) acts.push({ type: 'attack', uid: x.uid, target: t.uid });
@@ -185,6 +187,13 @@ export class Game {
       if (h.card.type === 'character') {
         this.log(`${p.name} は「${h.card.name}」を登場させた`);
         await this.putCharacter(pi, h);
+        await this.fire(pi, h, 'onPlay');
+      } else if (h.card.type === 'stage') {
+        // ステージは1枚まで。新しく出すときは今のステージをトラッシュに置く
+        if (p.stage) { p.trash.push(p.stage); this.log(`${p.name} はステージ「${p.stage.card.name}」をトラッシュに置いた`); }
+        h.rested = false; h.don = 0; h.mods = []; h.used = {}; h.playedTurn = this.turn;
+        p.stage = h;
+        this.log(`${p.name} はステージ「${h.card.name}」を出した`);
         await this.fire(pi, h, 'onPlay');
       } else {
         this.log(`${p.name} はイベント「${h.card.name}」を発動`);

@@ -8,12 +8,16 @@ export function validateDeck(deck, db) {
   if (!leader || leader.type !== 'leader') errs.push('リーダーを選んでください');
   if (deck.cards.length !== DECK_SIZE) errs.push(`デッキは${DECK_SIZE}枚ちょうどにしてください(現在${deck.cards.length}枚)`);
   const counts = {};
-  for (const id of deck.cards) counts[id] = (counts[id] || 0) + 1;
+  // 枚数制限は「同じカード番号」で数える。取り込み時に付けた ID_2 などの別IDも同じ番号として扱う
+  const base = (id) => String(id).replace(/_\d+$/, '');
+  const per = {};
+  for (const id of deck.cards) { counts[id] = (counts[id] || 0) + 1; per[base(id)] = (per[base(id)] || 0) + 1; }
+  for (const [b, n] of Object.entries(per)) if (n > MAX_COPIES && !counts[b]) errs.push(`同じカード番号は${MAX_COPIES}枚まで: ${b}(${n}枚)`);
   for (const [id, n] of Object.entries(counts)) {
     const c = db.get(id);
     if (!c) { errs.push(`不明なカード: ${id}`); continue; }
     if (c.type === 'leader') errs.push(`リーダーカードはデッキに入れられません: ${c.name}`);
-    if (n > MAX_COPIES) errs.push(`同じカードは${MAX_COPIES}枚まで: ${c.name}(${n}枚)`);
+    if (id === base(id) && per[id] > MAX_COPIES) errs.push(`同じカード番号は${MAX_COPIES}枚まで: ${c.name}(${per[id]}枚${per[id] !== n ? '、絵違いを含む' : ''})`);
     if (leader && !c.colors.some((col) => leader.colors.includes(col))) errs.push(`リーダーと色が合いません: ${c.name}`);
   }
   return errs;

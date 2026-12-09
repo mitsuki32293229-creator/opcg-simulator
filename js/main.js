@@ -49,7 +49,7 @@ function cardHtml(card, { inst, g, cls = '', small = false, hidden = false } = {
   if (img) {
     return `<div class="card img ${card.type === 'leader' ? 'leader' : ''} ${inst?.rested ? 'rested' : ''} ${small ? 'small' : ''} ${cls}"
       data-uid="${inst ? inst.uid : ''}" data-id="${esc(card.id)}" style="background-image:url('${img}')" title="">
-      ${inst && card.type !== 'event' ? `<div class="pow ${pow > base ? 'up' : ''}">${pow}</div>` : ''}
+      ${inst && card.type !== 'event' && card.type !== 'stage' ? `<div class="pow ${pow > base ? 'up' : ''}">${pow}</div>` : ''}
       ${inst?.don ? `<div class="don">ドン×${inst.don}</div>` : ''}
     </div>`;
   }
@@ -58,7 +58,7 @@ function cardHtml(card, { inst, g, cls = '', small = false, hidden = false } = {
     ${card.type !== 'leader' ? `<div class="cost">${card.cost}</div>` : ''}
     ${card.type === 'leader' ? `<div class="lifeN">ライフ${card.life}</div>` : `<div class="type">${TYPE_LABEL[card.type] || ''}</div>`}
     <div class="name">${esc(card.name)}${hasEff}</div>
-    ${card.type !== 'event' ? `<div class="pow ${pow > base ? 'up' : ''}">${pow}</div>` : ''}
+    ${card.type !== 'event' && card.type !== 'stage' ? `<div class="pow ${pow > base ? 'up' : ''}">${pow}</div>` : ''}
     ${card.counter ? `<div class="ctr">+${card.counter}</div>` : ''}
     ${kws ? `<div class="kw">${esc(kws)}</div>` : ''}
     ${inst?.don ? `<div class="don">ドン×${inst.don}</div>` : ''}
@@ -213,7 +213,7 @@ function newBattleUi(opts) {
     const bar = (p, who) => `<div class="bar"><b class="who">${esc(p.name)}</b>${dons(p)}<span class="stat">手札<b>${p.hand.length}</b></span></div>`;
     const lifeStack = (p) => `<div class="pile life" title="ライフ ${p.life.length}"><div class="stack">${'<i></i>'.repeat(Math.min(p.life.length, 5))}</div><span>ライフ</span><b>${p.life.length}</b></div>`;
     const piles = (p) => `<div class="piles"><div class="pile deck"><div class="stack one"><i></i></div><span>デッキ</span><b>${p.deck.length}</b></div><div class="pile trash"><span>トラッシュ</span><b>${p.trash.length}</b></div></div>`;
-    const mat = (p) => `<div class="mat">${lifeStack(p)}<div class="field">${fieldCard(p.leader)}<div class="chars">${p.chars.map((c) => fieldCard(c)).join('') || '<span class="empty">キャラなし</span>'}</div></div>${piles(p)}</div>`;
+    const mat = (p) => `<div class="mat">${lifeStack(p)}<div class="field">${fieldCard(p.leader)}<div class="chars">${p.chars.map((c) => fieldCard(c)).join('') || '<span class="empty">キャラなし</span>'}</div>${p.stage ? `<div class="stage-slot"><span>ステージ</span>${fieldCard(p.stage)}</div>` : ''}</div>${piles(p)}</div>`;
 
     let center = (ui.banner ? `<div class="banner ${ui.banner.includes('class="ok"') ? 'ok' : ''}">${ui.banner}</div>` : '') + `<div class="phase"><span class="turn-no">T${g.turn}</span><span class="${g.active === 0 ? 'mine' : 'theirs'}">${g.active === 0 ? 'あなた' : esc(ui.oppLabel)}のターン</span><span>${PHASE[g.phase] || g.phase}${g.battle ? ' › ' + STEP[g.battle.step] : ''}</span></div>`;
     if (g.battle) center += `<div class="clash"><b>${esc(g.battle.atk.card.name)}</b> <span class="pw">${g.power(g.battle.atk)}</span> ⚔ <b>${esc(g.battle.tgt.card.name)}</b> <span class="pw">${g.power(g.battle.tgt)}</span></div>`;
@@ -237,12 +237,12 @@ function newBattleUi(opts) {
 
     // 選択中カードのアクション
     let actions = '';
-    const selInst = sel && [...me.hand, me.leader, ...me.chars].find((x) => x.uid === sel);
+    const selInst = sel && [...me.hand, me.leader, ...me.chars, me.stage].find((x) => x && x.uid === sel);
     if (selInst && ui.pendingMain) {
       const mine = legal.filter((a) => a.uid === sel);
       actions = mine.map((a, i) => {
         let label = '';
-        if (a.type === 'play') label = `${selInst.card.type === 'event' ? '発動' : '登場'}(コスト${selInst.card.cost})`;
+        if (a.type === 'play') label = `${selInst.card.type === 'event' ? '発動' : selInst.card.type === 'stage' ? 'ステージを出す' : '登場'}(コスト${selInst.card.cost})`;
         if (a.type === 'attachDon') label = 'ドン!!を1枚付与';
         if (a.type === 'attack') { const t = g.findOnField(a.target); label = `アタック → ${t === op.leader ? '相手リーダー' : '「' + t.card.name + '」'}(${g.power(t)})`; }
         if (a.type === 'activate') label = '起動メインを使う';
@@ -297,7 +297,7 @@ function newBattleUi(opts) {
 
   function findAny(uid) {
     const g = ui.g;
-    for (const p of g.players) for (const x of [p.leader, ...p.chars, ...p.hand, ...p.trash]) if (x && x.uid === uid) return x;
+    for (const p of g.players) for (const x of [p.leader, ...p.chars, p.stage, ...p.hand, ...p.trash]) if (x && x.uid === uid) return x;
     if (ui.pendingChoice) return ui.pendingChoice.req.options.find((o) => o.uid === uid);
     if (ui.pendingConfirm?.req.card?.uid === uid) return ui.pendingConfirm.req.card;
     return null;
@@ -317,7 +317,7 @@ function newBattleUi(opts) {
       if (atk) { resolveMain(atk); return; }
     }
     const me = g.players[0];
-    const mine = [...me.hand, me.leader, ...me.chars].some((x) => x.uid === uid);
+    const mine = [...me.hand, me.leader, ...me.chars, me.stage].some((x) => x && x.uid === uid);
     ui.selected = mine ? (ui.selected === uid ? null : uid) : null;
     render();
   }
@@ -371,7 +371,7 @@ function buildView(g, pi, pending, sent) {
   const defs = {};
   const need = (card) => { if (!sent.has(card.id)) { sent.add(card.id); defs[card.id] = card; } return card.id; };
   const I = (x) => ({ u: x.uid, c: need(x.card), r: x.rested ? 1 : 0, d: x.don, p: g.power(x) });
-  const side = (p, mine) => ({ n: p.name, L: I(p.leader), C: p.chars.map(I), H: mine ? p.hand.map(I) : p.hand.length, lf: p.life.length, dk: p.deck.length, tr: p.trash.length, da: p.donActive, dr: p.donRested, dd: p.donDeck });
+  const side = (p, mine) => ({ n: p.name, L: I(p.leader), C: p.chars.map(I), S: p.stage ? I(p.stage) : null, H: mine ? p.hand.map(I) : p.hand.length, lf: p.life.length, dk: p.deck.length, tr: p.trash.length, da: p.donActive, dr: p.donRested, dd: p.donDeck });
   let pd = null;
   if (pending) {
     const { p } = pending;
@@ -390,13 +390,13 @@ function viewGame(v, defs) {
   const card = (id) => defs.get(id) || { id: String(id), name: '(不明なカード)', type: 'character', colors: ['黒'], cost: 0, power: 0, counter: 0, keywords: [], effects: [] };
   const mk = (o, owner) => ({ uid: Number(o.u), card: card(o.c), rested: !!o.r, don: clampN(o.d, 0, 10), pw: clampN(o.p, -99999, 99999), owner, mods: [] });
   const P = (s, idx, mine) => ({
-    name: String(s.n || ''), leader: mk(s.L, idx), chars: (s.C || []).map((c) => mk(c, idx)),
+    name: String(s.n || ''), leader: mk(s.L, idx), chars: (s.C || []).map((c) => mk(c, idx)), stage: s.S && typeof s.S === 'object' ? mk(s.S, idx) : null,
     hand: mine ? (s.H || []).map((h) => mk(h, idx)) : Array.from({ length: clampN(s.H, 0, 99) }),
     life: Array.from({ length: clampN(s.lf, 0, 20) }), deck: Array.from({ length: clampN(s.dk, 0, 99) }), trash: Array.from({ length: clampN(s.tr, 0, 99) }),
     donActive: clampN(s.da, 0, 20), donRested: clampN(s.dr, 0, 20), donDeck: clampN(s.dd, 0, 20),
   });
   const players = [P(v.me, 0, true), P(v.op, 1, false)];
-  const find = (uid) => { for (const p of players) for (const x of [p.leader, ...p.chars]) if (x.uid === uid) return x; return null; };
+  const find = (uid) => { for (const p of players) for (const x of [p.leader, ...p.chars, p.stage]) if (x && x.uid === uid) return x; return null; };
   const legal = v.pd?.type === 'main' && Array.isArray(v.pd.legal) ? v.pd.legal : [];
   const atk = v.b && find(v.b.a), tgt = v.b && find(v.b.t);
   return {
@@ -771,7 +771,8 @@ function renderBuilder(opts = {}) {
   function add(id) {
     const d = st.deck;
     if (d.cards.length >= DECK_SIZE) return;
-    if (d.cards.filter((x) => x === id).length >= MAX_COPIES) return;
+    const base = (x) => String(x).replace(/_\d+$/, '');
+    if (d.cards.filter((x) => base(x) === base(id)).length >= MAX_COPIES) return; // 絵違い(ID_2 など)も同じカード番号として数える
     d.cards.push(id);
   }
   function rm(id) { const i = st.deck.cards.indexOf(id); if (i >= 0) st.deck.cards.splice(i, 1); }
@@ -829,7 +830,7 @@ function listTab(body, editId) {
       <h3>${isEdit ? 'カードを編集' : '新しいカードを追加'}</h3>
       <label>ID<input id="f_id" value="${esc(c.id)}" placeholder="例: MY-001"></label>
       <label>名前<input id="f_name" value="${esc(c.name)}"></label>
-      <label>種類<select id="f_type">${Object.entries(TYPE_LABEL).filter(([k]) => k !== 'stage').map(([k, v]) => `<option value="${k}" ${c.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label>種類<select id="f_type">${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}" ${c.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <div>色 ${COLORS.map((col) => `<label class="chk"><input type="checkbox" name="f_col" value="${col}" ${c.colors.includes(col) ? 'checked' : ''}>${col}</label>`).join('')}</div>
       <div class="grid3">
         <label>コスト<input id="f_cost" type="number" min="0" max="10" value="${c.cost || 0}"></label>
