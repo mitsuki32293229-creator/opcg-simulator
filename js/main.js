@@ -232,7 +232,7 @@ function newBattleUi(opts) {
       center += `<div class="prompt"><div>${esc(req.prompt)}</div>
         ${ops.length ? `<div class="opbtns">${ops.map((o) => `<button data-op="${o.uid}">${esc(o.card.name)}</button>`).join('')}</div>`
           : offField.length ? `<div class="opts">${offField.map((o) => cardHtml(o.card, { inst: o, g, cls: 'option', small: true })).join('')}</div>` : '<div class="muted">青枠のカードをクリックして選択</div>'}
-        ${req.optional ? `<button id="skip" ${ops.length ? 'class="primary"' : ''}>${req.kind === 'manualOp' ? '処理を終える' : '選ばない / 使わない'}</button>` : ''}</div>`;
+        ${req.optional ? `<button id="skip" ${ops.length ? 'class="primary"' : ''}>${req.kind === 'manualOp' ? '処理を終える' : req.kind === 'manualParam' ? '戻る' : '選ばない / 使わない'}</button>` : ''}</div>`;
     }
     if (ui.pendingConfirm) {
       const { req } = ui.pendingConfirm;

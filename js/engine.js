@@ -4,18 +4,10 @@ export class GameOver extends Error {}
 
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 export const MAX_CHARS = 5;
-// 自動処理できない効果を、プレイヤーが手で処理するための操作
-export const MANUAL_OPS = [
-  ['draw', 'カードを1枚引く'], ['discard', '手札を1枚捨てる'], ['search5', 'デッキの上から5枚を見て1枚を手札に'],
-  ['ko', '相手のキャラ1枚をKO'], ['bounce', '相手のキャラ1枚を手札に戻す'], ['restOpp', '相手のキャラ1枚をレストに'],
-  ['m1000', '相手のキャラ1枚 −1000(このターン)'], ['m2000', '相手のキャラ1枚 −2000(このターン)'], ['m3000', '相手のキャラ1枚 −3000(このターン)'],
-  ['p1000', '自分のリーダーかキャラ +1000(このターン)'], ['p2000', '自分のリーダーかキャラ +2000(このターン)'], ['p4000', '自分のリーダーかキャラ +4000(このターン)'],
-  ['b2000', '自分のリーダーかキャラ +2000(このバトル)'], ['b4000', '自分のリーダーかキャラ +4000(このバトル)'],
-  ['activeOwn', '自分のリーダーかキャラ1枚をアクティブに'], ['restSelf', 'このカードをレストに'],
-  ['addDon', 'ドン!!を1枚追加(アクティブ)'], ['addDonR', 'ドン!!を1枚追加(レスト)'], ['restDon', 'ドン!!1枚をレストに'], ['donMinus', 'ドン!!1枚をドン!!デッキに戻す'],
-  ['playFromHand', '手札のキャラ1枚を登場させる(コストなし)'], ['trashToHand', 'トラッシュのカード1枚を手札に'],
-  ['lifeToHand', '自分のライフの上から1枚を手札に'], ['addLife', 'デッキの上から1枚をライフに'],
-];
+// 自動処理できない効果は、プレイヤーが「種類 → 枚数・条件」の順に選んで処理する(選択肢は op: で始まる疑似カード)
+const LIMITS = ['制限なし', ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `コスト${n}以下`), ...[2000, 3000, 4000, 5000, 6000].map((n) => `パワー${n}以下`)];
+const limitOf = (label) => { const m = label.match(/(コスト|パワー)(\d+)以下/); return !m ? {} : m[1] === 'コスト' ? { maxCost: +m[2] } : { maxPower: +m[2] }; };
+const COUNTS = (n) => Array.from({ length: n }, (_, i) => `${i + 1}枚`);
 const TIMING_NAME = { onPlay: '登場時', activateMain: '起動メイン', whenAttacking: 'アタック時', counter: 'カウンター', trigger: 'トリガー', onKO: 'KO時', main: 'メイン' };
 
 export class Game {
@@ -31,8 +23,6 @@ export class Game {
     this.uidSeq = 1;
     this.logs = [];
     this.players = opts.decks.map((d, i) => this.makePlayer(d, i, opts.names?.[i] || `P${i + 1}`));
-    this.opInsts = MANUAL_OPS.map(([k, name]) => ({ uid: this.uidSeq++, owner: -1, rested: false, don: 0, mods: [], used: {},
-      card: { id: 'op:' + k, name, type: 'event', colors: ['黒'], cost: 0, power: 0, counter: 0, keywords: [], effects: [] } }));
     this.active = opts.firstPlayer ?? (Math.random() < 0.5 ? 0 : 1);
     this.first = this.active;
     this.turn = 0;
@@ -347,60 +337,160 @@ export class Game {
     }
   }
 
+  // 選択肢(文字)を疑似カードにして選ばせる。戻り値は選んだ番号(やめたら -1)
+  async pick(pi, prompt, labels, kind = 'manualParam') {
+    const opts = labels.map((name) => ({ uid: this.uidSeq++, owner: -1, rested: false, don: 0, mods: [], used: {},
+      card: { id: 'op:' + name, name, type: 'event', colors: ['黒'], cost: 0, power: 0, counter: 0, keywords: [], effects: [] } }));
+    const r = await this.ask(pi, { kind, prompt, options: opts, optional: true });
+    return r ? opts.indexOf(r) : -1;
+  }
+  // 手動処理。処理の内容(種類・枚数・条件)は director が決め、対象のカード選びはカードの持ち主(pi)が行う。
+  // CPU のカードの効果は、人間のプレイヤーが内容を決め、CPU が対象を選ぶ
   async manual(pi, src, when) {
+    const director = this.ctrl[pi].isCpu && this.ctrl[this.opp(pi)] && !this.ctrl[this.opp(pi)].isCpu ? this.opp(pi) : pi;
     const body = when ? this.manualBody(src.card, when) : null;
-    const head = when ? `「${src.card.name}」の${TIMING_NAME[when]}効果を手で処理します` : `「${src.card.name}」の効果を手で処理します`;
-    const prompt = `${head}。使う操作を順に選び、終わったら「処理を終える」を押してください。${body ? '\n' + body.slice(0, 240) : ''}`;
+    const whose = director !== pi ? `${this.players[pi].name}の` : '';
+    const head = `${whose}「${src.card.name}」の${when ? TIMING_NAME[when] + '効果' : '効果'}を手で処理します`;
+    const text = body ? '\n' + body.slice(0, 240) : '';
+    const CATS = ['カードを引く', 'デッキの上から見る', '手札を捨てる', '相手のキャラに', '自分のパワーアップ', 'ドン!!', '登場させる', '手札に加える', 'ライフ', 'アクティブ・レスト', '自分のキャラを除去'];
     for (let k = 0; k < 30; k++) {
-      const op = await this.ask(pi, { kind: 'manualOp', prompt, options: this.opInsts, optional: true });
-      if (!op) break;
-      await this.manualOp(pi, src, op.card.id.slice(3));
+      const c = await this.pick(director, `${head}。種類を選び、終わったら「処理を終える」を押してください。${director !== pi ? '(対象のカードは' + this.players[pi].name + 'が選びます)' : ''}${text}`, CATS, 'manualOp');
+      if (c < 0) break;
+      const ask = (q, labels) => this.pick(director, `${CATS[c]}:${q}${text}`, labels);
+      await this.manualCat(pi, src, CATS[c], ask);
       this.update();
     }
   }
-  async manualOp(pi, src, k) {
+  async manualCat(pi, src, cat, ask) {
     const p = this.players[pi], o = this.players[this.opp(pi)];
-    const m = k.match(/^([pmb])(\d+)$/);
-    if (m && m[1] !== 'm') return this.act(pi, src, { do: 'power', target: 'leaderOrChar', amount: +m[2], duration: m[1] === 'b' ? 'battle' : 'turn' });
-    if (m) {
-      const t = await this.ask(pi, { kind: 'debuffTarget', prompt: `パワー−${m[2]} する相手キャラを選択`, options: [...o.chars], optional: true });
-      if (t) { t.mods.push({ amount: -m[2], duration: 'turn' }); this.log(`「${t.card.name}」パワー−${m[2]}`); }
-      return;
-    }
-    switch (k) {
-      case 'draw': case 'discard': case 'ko': case 'bounce': case 'restOpp': return this.act(pi, src, { do: k, n: 1 });
-      case 'search5': return this.act(pi, src, { do: 'search', n: 5 });
-      case 'addDon': return this.act(pi, src, { do: 'addDon', n: 1 });
-      case 'addDonR': return this.act(pi, src, { do: 'addDon', n: 1, rested: true });
-      case 'activeOwn': {
-        const t = await this.ask(pi, { kind: 'activeTarget', prompt: 'アクティブにする自分のカードを選択', options: [p.leader, ...p.chars].filter((x) => x.rested), optional: true });
-        if (t) { t.rested = false; this.log(`「${t.card.name}」がアクティブになった`); }
+    const choose = (kind, prompt, options) => this.ask(pi, { kind, prompt, options, optional: true });
+    const fits = (lim) => (c) => (lim.maxCost == null || c.card.cost <= lim.maxCost) && (lim.maxPower == null || this.power(c) <= lim.maxPower);
+    let i, j, n;
+    switch (cat) {
+      case 'カードを引く':
+        if ((i = await ask('何枚引きますか', COUNTS(5))) >= 0) await this.act(pi, src, { do: 'draw', n: i + 1 });
+        return;
+      case '手札を捨てる':
+        if ((i = await ask('何枚捨てますか', COUNTS(3))) >= 0) await this.act(pi, src, { do: 'discard', n: i + 1 });
+        return;
+      case 'デッキの上から見る': {
+        if ((n = await ask('何枚見ますか', COUNTS(10))) < 0) return; n++;
+        if ((i = await ask('何枚まで手札に加えますか', ['手札に加えない', ...COUNTS(3).map((x) => x + 'まで')])) < 0) return;
+        if ((j = await ask('残りのカードはどこに置きますか', ['デッキの下', 'トラッシュ', 'デッキの上'])) < 0) return;
+        const look = []; for (let k = 0; k < n && p.deck.length; k++) look.push(p.deck.pop());
+        this.log(`${p.name} はデッキの上から${look.length}枚を見た`);
+        for (let k = 0; k < i && look.length; k++) {
+          const t = await choose('lookPick', `手札に加えるカードを選択(あと${i - k}枚まで・条件はカードのテキストどおりに)`, [...look]);
+          if (!t) break;
+          look.splice(look.indexOf(t), 1); p.hand.push(t); this.log(`${p.name} は「${t.card.name}」を手札に加えた`);
+        }
+        if (j === 0) p.deck.unshift(...look); else if (j === 1) p.trash.push(...look); else p.deck.push(...look);
+        if (look.length) this.log(`残り${look.length}枚を${['デッキの下', 'トラッシュ', 'デッキの上'][j]}に置いた`);
+        if (p.deck.length === 0) this.lose(pi, 'デッキ切れ');
         return;
       }
-      case 'restSelf': if (this.onField(src) && !src.rested) { src.rested = true; this.log(`「${src.card.name}」をレストにした`); } return;
-      case 'restDon': if (p.donActive > 0) { p.donActive--; p.donRested++; this.log(`${p.name} はドン!!1枚をレストにした`); } return;
-      case 'donMinus': {
-        if (p.donActive > 0) p.donActive--; else if (p.donRested > 0) p.donRested--;
-        else { const x = [p.leader, ...p.chars].find((c) => c.don > 0); if (!x) return; x.don--; }
-        p.donDeck++; this.log(`${p.name} はドン!!1枚をドン!!デッキに戻した`); return;
-      }
-      case 'playFromHand': {
-        const t = await this.ask(pi, { kind: 'playTarget', prompt: '登場させる手札のキャラを選択', options: p.hand.filter((h) => h.card.type === 'character'), optional: true });
-        if (t) {
-          p.hand.splice(p.hand.indexOf(t), 1);
-          await this.putCharacter(pi, t); this.log(`「${t.card.name}」が登場した`);
-          await this.fire(pi, t, 'onPlay');
-          if (this.needsManual(t, 'onPlay')) await this.manual(pi, t, 'onPlay');
+      case '相手のキャラに': {
+        const W = ['KOする', '手札に戻す', 'レストにする', 'デッキの下に置く', 'パワー−1000', 'パワー−2000', 'パワー−3000', 'パワー−4000', 'パワー−5000'];
+        if ((i = await ask('何をしますか', W)) < 0) return;
+        if ((n = await ask('何枚までですか', COUNTS(3))) < 0) return;
+        if ((j = await ask('対象の条件', LIMITS)) < 0) return;
+        const lim = limitOf(LIMITS[j]);
+        for (let k = 0; k <= n; k++) {
+          const opts = o.chars.filter(fits(lim)).filter((c) => i !== 2 || !c.rested);
+          const t = await choose(i === 0 ? 'koTarget' : i === 1 ? 'bounceTarget' : i === 2 ? 'restTarget' : 'oppTarget', `${W[i]}相手のキャラを選択(${LIMITS[j]})`, opts);
+          if (!t) break;
+          if (i === 0) await this.ko(t);
+          else if (i === 1) { this.removeFromField(t); o.hand.push(t); this.log(`「${t.card.name}」が手札に戻された`); }
+          else if (i === 2) { t.rested = true; this.log(`「${t.card.name}」がレストになった`); }
+          else if (i === 3) { this.removeFromField(t); o.deck.unshift(t); this.log(`「${t.card.name}」がデッキの下に置かれた`); }
+          else { const v = (i - 3) * 1000; t.mods.push({ amount: -v, duration: 'turn' }); this.log(`「${t.card.name}」パワー−${v}`); }
         }
         return;
       }
-      case 'trashToHand': {
-        const t = await this.ask(pi, { kind: 'trashPick', prompt: '手札に加えるトラッシュのカードを選択', options: [...p.trash], optional: true });
-        if (t) { p.trash.splice(p.trash.indexOf(t), 1); p.hand.push(t); this.log(`${p.name} はトラッシュの「${t.card.name}」を手札に加えた`); }
+      case '自分のパワーアップ': {
+        const A = [1000, 2000, 3000, 4000, 5000, 6000];
+        if ((i = await ask('いくつ上げますか', A.map((x) => '+' + x))) < 0) return;
+        if ((j = await ask('いつまでですか', ['このターン中', 'このバトル中'])) < 0) return;
+        if ((n = await ask('どれを上げますか', ['リーダーかキャラ1枚を選ぶ', 'このカード', 'リーダー', 'キャラ1枚を選ぶ'])) < 0) return;
+        await this.act(pi, src, { do: 'power', target: ['leaderOrChar', 'this', 'leader', 'char'][n], amount: A[i], duration: j ? 'battle' : 'turn' });
         return;
       }
-      case 'lifeToHand': if (p.life.length) { p.hand.push(p.life.pop()); this.log(`${p.name} はライフの上から1枚を手札に加えた`); } return;
-      case 'addLife': if (p.deck.length) { p.life.push(p.deck.pop()); this.log(`${p.name} はデッキの上から1枚をライフに加えた`); if (!p.deck.length) this.lose(pi, 'デッキ切れ'); } return;
+      case 'ドン!!': {
+        const W = ['ドン!!デッキから追加(アクティブ)', 'ドン!!デッキから追加(レスト)', 'アクティブのドン!!をレストに', 'ドン!!をドン!!デッキに戻す', 'レストのドン!!を付与', 'アクティブのドン!!を付与'];
+        if ((i = await ask('何をしますか', W)) < 0) return;
+        if ((n = await ask('何枚ですか', COUNTS(5))) < 0) return; n++;
+        if (i <= 1) return this.act(pi, src, { do: 'addDon', n, rested: i === 1 });
+        if (i === 2) { const k = Math.min(n, p.donActive); p.donActive -= k; p.donRested += k; this.log(`${p.name} はドン!!${k}枚をレストにした`); return; }
+        if (i === 3) {
+          let k = 0;
+          for (; k < n; k++) {
+            if (p.donRested > 0) p.donRested--; else if (p.donActive > 0) p.donActive--;
+            else { const x = [p.leader, ...p.chars].find((c) => c.don > 0); if (!x) break; x.don--; }
+            p.donDeck++;
+          }
+          this.log(`${p.name} はドン!!${k}枚をドン!!デッキに戻した`); return;
+        }
+        const t = await choose('attachTarget', `ドン!!を付与するリーダーかキャラを選択`, [p.leader, ...p.chars]);
+        if (!t) return;
+        const k = Math.min(n, i === 4 ? p.donRested : p.donActive);
+        if (i === 4) p.donRested -= k; else p.donActive -= k;
+        t.don += k; this.log(`「${t.card.name}」にドン!!を${k}枚付与`);
+        return;
+      }
+      case '登場させる': {
+        if ((i = await ask('どこから登場させますか', ['手札から', 'トラッシュから', 'デッキの上から1枚(キャラなら)'])) < 0) return;
+        if ((j = await ask('登場させるキャラの条件', LIMITS)) < 0) return;
+        const lim = limitOf(LIMITS[j]);
+        let t;
+        if (i === 2) { t = p.deck[p.deck.length - 1]; if (!t || t.card.type !== 'character' || !fits(lim)(t)) { this.log('デッキの上のカードは登場させられなかった'); return; } p.deck.pop(); }
+        else {
+          const from = i === 0 ? p.hand : p.trash;
+          t = await choose('playTarget', `登場させるキャラを選択(${LIMITS[j]})`, from.filter((x) => x.card.type === 'character' && fits(lim)(x)));
+          if (!t) return;
+          from.splice(from.indexOf(t), 1);
+        }
+        await this.putCharacter(pi, t); this.log(`「${t.card.name}」が登場した`);
+        await this.fire(pi, t, 'onPlay');
+        if (this.needsManual(t, 'onPlay')) await this.manual(pi, t, 'onPlay');
+        if (p.deck.length === 0) this.lose(pi, 'デッキ切れ');
+        return;
+      }
+      case '手札に加える': {
+        if ((i = await ask('どこから加えますか', ['トラッシュから', 'ライフの上から', 'デッキから好きなカード'])) < 0) return;
+        if (i === 1) { if (p.life.length) { p.hand.push(p.life.pop()); this.log(`${p.name} はライフの上から1枚を手札に加えた`); } return; }
+        if ((j = await ask('加えるカードの条件', LIMITS)) < 0) return;
+        const from = i === 0 ? p.trash : p.deck;
+        const t = await choose('trashPick', '手札に加えるカードを選択', from.filter(fits(limitOf(LIMITS[j]))));
+        if (!t) return;
+        from.splice(from.indexOf(t), 1); p.hand.push(t);
+        this.log(`${p.name} は${i === 0 ? 'トラッシュ' : 'デッキ'}から「${t.card.name}」を手札に加えた`);
+        if (i === 2) { shuffle(p.deck); if (p.deck.length === 0) this.lose(pi, 'デッキ切れ'); }
+        return;
+      }
+      case 'ライフ': {
+        if ((i = await ask('何をしますか', ['デッキの上から1枚をライフに', 'ライフの上から1枚をトラッシュに', '手札1枚をライフの上に'])) < 0) return;
+        if (i === 0 && p.deck.length) { p.life.push(p.deck.pop()); this.log(`${p.name} はデッキの上から1枚をライフに加えた`); if (!p.deck.length) this.lose(pi, 'デッキ切れ'); }
+        if (i === 1 && p.life.length) { p.trash.push(p.life.pop()); this.log(`${p.name} はライフの上から1枚をトラッシュに置いた`); }
+        if (i === 2) { const t = await choose('discard', 'ライフに加える手札を選択', [...p.hand]); if (t) { p.hand.splice(p.hand.indexOf(t), 1); p.life.push(t); this.log(`${p.name} は手札1枚をライフに加えた`); } }
+        return;
+      }
+      case 'アクティブ・レスト': {
+        if ((i = await ask('何をしますか', ['自分のリーダーかキャラ1枚をアクティブに', 'このカードをレストに', '自分のキャラ1枚をレストに'])) < 0) return;
+        if (i === 1) { if (this.onField(src)) { src.rested = true; this.log(`「${src.card.name}」をレストにした`); } return; }
+        const t = await choose(i === 0 ? 'activeTarget' : 'ownRestTarget', i === 0 ? 'アクティブにするカードを選択' : 'レストにするキャラを選択',
+          i === 0 ? [p.leader, ...p.chars].filter((x) => x.rested) : p.chars.filter((x) => !x.rested));
+        if (t) { t.rested = i !== 0; this.log(`「${t.card.name}」が${i === 0 ? 'アクティブ' : 'レスト'}になった`); }
+        return;
+      }
+      case '自分のキャラを除去': {
+        if ((i = await ask('何をしますか', ['トラッシュに置く', 'KOする', '手札に戻す', 'このカードをトラッシュに'])) < 0) return;
+        if (i === 3) { if (p.chars.includes(src)) { this.removeFromField(src); p.trash.push(src); this.log(`「${src.card.name}」をトラッシュに置いた`); } return; }
+        const t = await choose('ownTarget', '対象の自分のキャラを選択', [...p.chars]);
+        if (!t) return;
+        if (i === 1) await this.ko(t);
+        else { this.removeFromField(t); (i === 0 ? p.trash : p.hand).push(t); this.log(`「${t.card.name}」を${i === 0 ? 'トラッシュに置いた' : '手札に戻した'}`); }
+        return;
+      }
     }
   }
 

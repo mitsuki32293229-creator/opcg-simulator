@@ -2,7 +2,7 @@
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class CpuController {
-  constructor({ delay = 700 } = {}) { this.delay = delay; }
+  constructor({ delay = 700 } = {}) { this.delay = delay; this.isCpu = true; }
   async mainAction(g, pi) { if (this.delay) await sleep(this.delay); return decideMain(g, pi); }
   async choose(g, pi, req) { if (this.delay) await sleep(this.delay / 2); return chooseOption(g, pi, req); }
   async confirm(g, pi, req) {
@@ -14,6 +14,7 @@ export class CpuController {
   }
 }
 
+const humanDirects = (g, pi) => !!g.ctrl?.[1 - pi] && !g.ctrl[1 - pi].isCpu;
 const value = (x) => x.card.cost * 1000 + x.card.power / 10;
 
 function decideMain(g, pi) {
@@ -25,7 +26,7 @@ function decideMain(g, pi) {
   const plays = acts.filter((a) => a.type === 'play').map((a) => ({ a, c: byUid(a.uid) })).filter(({ c }) => {
     if (c.card.type === 'event') {
       const e = c.card.effects.find((e) => e.when === 'main');
-      if (!e) return false; // 手動処理の効果はCPUは使わない
+      if (!e) return humanDirects(g, pi); // 手動処理の効果は、相手が人間なら内容を決めてもらって使う
       return e.actions.every((ac) => usefulAction(g, pi, ac));
     }
     if (c.card.type === 'stage') return !p.stage;
@@ -36,7 +37,7 @@ function decideMain(g, pi) {
 
   // 2) 起動メイン
   const acts2 = acts.filter((a) => a.type === 'activate').filter((a) => {
-    if (a.effect === 'manual') return false;
+    if (a.effect === 'manual') return humanDirects(g, pi) && !byUid(a.uid).used.manual;
     const x = byUid(a.uid); const e = x.card.effects[a.effect];
     return e.actions.every((ac) => usefulAction(g, pi, ac));
   });
@@ -89,7 +90,12 @@ function chooseOption(g, pi, req) {
   const opts = req.options;
   const b = g.battle;
   switch (req.kind) {
-    case 'manualOp': return null;
+    case 'manualOp': case 'manualParam': return null; // 処理内容は人間のプレイヤーが決める
+    case 'oppTarget': case 'playTarget': case 'trashPick': return [...opts].sort((x, y) => value(y) - value(x))[0];
+    case 'ownTarget': case 'ownRestTarget': return [...opts].sort((x, y) => value(x) - value(y))[0];
+    case 'lookPick': { const total = g.totalDon(p); return [...opts].sort((x, y) => (y.card.cost <= total + 2) - (x.card.cost <= total + 2) || value(y) - value(x))[0]; }
+    case 'attachTarget': return opts.find((x) => g.canAttack(pi, x) && x !== p.leader) || p.leader;
+    case 'activeTarget': return opts[0];
     case 'koTarget': case 'bounceTarget': case 'restTarget':
       return [...opts].sort((x, y) => value(y) - value(x))[0];
     case 'trashForSpace': case 'discard':
