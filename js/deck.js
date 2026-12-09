@@ -1,6 +1,8 @@
 // デッキ構築ルールと保存
 export const DECK_SIZE = 50;
 export const MAX_COPIES = 4;
+// テキストに「何枚でも」とあるカード(またはキーワード「枚数制限なし」)は4枚制限の対象外
+export const unlimited = (c) => !!c && ((c.keywords || []).includes('unlimited') || /何枚でも/.test(c.text || ''));
 
 export function validateDeck(deck, db) {
   const errs = [];
@@ -12,12 +14,12 @@ export function validateDeck(deck, db) {
   const base = (id) => String(id).replace(/_\d+$/, '');
   const per = {};
   for (const id of deck.cards) { counts[id] = (counts[id] || 0) + 1; per[base(id)] = (per[base(id)] || 0) + 1; }
-  for (const [b, n] of Object.entries(per)) if (n > MAX_COPIES && !counts[b]) errs.push(`同じカード番号は${MAX_COPIES}枚まで: ${b}(${n}枚)`);
+  for (const [b, n] of Object.entries(per)) if (n > MAX_COPIES && !counts[b] && !unlimited(db.get(deck.cards.find((x) => base(x) === b)))) errs.push(`同じカード番号は${MAX_COPIES}枚まで: ${b}(${n}枚)`);
   for (const [id, n] of Object.entries(counts)) {
     const c = db.get(id);
     if (!c) { errs.push(`不明なカード: ${id}`); continue; }
     if (c.type === 'leader') errs.push(`リーダーカードはデッキに入れられません: ${c.name}`);
-    if (id === base(id) && per[id] > MAX_COPIES) errs.push(`同じカード番号は${MAX_COPIES}枚まで: ${c.name}(${per[id]}枚${per[id] !== n ? '、絵違いを含む' : ''})`);
+    if (id === base(id) && per[id] > MAX_COPIES && !unlimited(c)) errs.push(`同じカード番号は${MAX_COPIES}枚まで: ${c.name}(${per[id]}枚${per[id] !== n ? '、絵違いを含む' : ''})`);
     if (leader && !c.colors.some((col) => leader.colors.includes(col))) errs.push(`リーダーと色が合いません: ${c.name}`);
   }
   return errs;

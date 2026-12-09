@@ -5,7 +5,7 @@ import { cardsFromCSV, cardsToCSV, rowToCard, effectsToString, parseEffects } fr
 import { getRoom, Link, randCode } from './net.js';
 import { getSampler, claudeSampler, getApiKey, setApiKey, readCardImage, checkRow, rowsToCSV } from './ocr.js';
 import { initImages, getImage, setImage, deleteImage, renameImage, toCardImage, allImages, setTempImage, clearTempImages, imageCount, isImageData, persistent as imgPersistent } from './images.js';
-import { validateDeck, prebuiltDecks, loadDecks, saveDecks, DECK_SIZE, MAX_COPIES } from './deck.js';
+import { validateDeck, prebuiltDecks, loadDecks, saveDecks, DECK_SIZE, MAX_COPIES, unlimited } from './deck.js';
 
 const app = document.getElementById('app');
 const tip = document.getElementById('tooltip');
@@ -334,7 +334,7 @@ const clampN = (v, lo, hi, def = 0) => { const n = Math.floor(Number(v)); return
 // 相手から届いたカード定義を安全な形にする
 function sanitizeDef(d, newId) {
   if (!d || typeof d !== 'object' || typeof d.id !== 'string' || typeof d.name !== 'string') throw new Error('カード定義が不正です');
-  if (!['leader', 'character', 'event'].includes(d.type)) throw new Error('カードの種類が不正です');
+  if (!['leader', 'character', 'event', 'stage'].includes(d.type)) throw new Error('カードの種類が不正です');
   let effects = [];
   try { effects = parseEffects(effectsToString(d.effects || [])); } catch { effects = []; }
   for (const e of effects) for (const a of e.actions) {
@@ -772,7 +772,7 @@ function renderBuilder(opts = {}) {
     const d = st.deck;
     if (d.cards.length >= DECK_SIZE) return;
     const base = (x) => String(x).replace(/_\d+$/, '');
-    if (d.cards.filter((x) => base(x) === base(id)).length >= MAX_COPIES) return; // 絵違い(ID_2 など)も同じカード番号として数える
+    if (!unlimited(PDB.get(id)) && d.cards.filter((x) => base(x) === base(id)).length >= MAX_COPIES) return; // 絵違い(ID_2 など)も同じカード番号として数える
     d.cards.push(id);
   }
   function rm(id) { const i = st.deck.cards.indexOf(id); if (i >= 0) st.deck.cards.splice(i, 1); }

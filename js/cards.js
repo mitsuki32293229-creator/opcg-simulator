@@ -2,13 +2,14 @@
 
 // ---- 効果テキストの自動生成 ----
 const WHEN = { onPlay: '【登場時】', whenAttacking: '【アタック時】', activateMain: '【起動メイン】', main: '【メイン】', counter: '【カウンター】', trigger: '【トリガー】', onKO: '【KO時】' };
-export const KEYWORD_LABEL = { blocker: 'ブロッカー', rush: '速攻', doubleAttack: 'ダブルアタック', banish: 'バニッシュ', unblockable: 'ブロック不可' };
+export const KEYWORD_LABEL = { blocker: 'ブロッカー', rush: '速攻', doubleAttack: 'ダブルアタック', banish: 'バニッシュ', unblockable: 'ブロック不可', unlimited: '枚数制限なし' };
 const KEYWORD_DESC = {
   blocker: '相手のアタック時、このキャラをレストにしてアタック対象を変更できる',
   rush: '登場したターンにアタックできる',
   doubleAttack: 'リーダーに与えるダメージが2になる',
   banish: 'ダメージを与えたライフはトリガーを発動できずトラッシュへ',
   unblockable: '相手はブロッカーを発動できない',
+  unlimited: 'デッキに何枚でも入れられる(4枚制限の対象外)',
 };
 
 function filt(a) {
