@@ -896,6 +896,25 @@ function listTab(body, editId) {
   rows(); preview();
 }
 
+// 同じIDのカードがあっても上書きしない。中身まで同じなら取り込まず、違えば「ID_2」のような別IDで追加する
+const canon = (v) => Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined && v[k] !== '' && !(Array.isArray(v[k]) && !v[k].length)).map((k) => [k, canon(v[k])])) : v;
+const sameCard = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+function freeId(id, taken) { if (!taken.has(id)) return id; let n = 2; while (taken.has(`${id}_${n}`)) n++; return `${id}_${n}`; }
+function mergeNoOverwrite(base, incoming, { skipSame = true } = {}) {
+  const taken = new Set(base.map((c) => c.id)), byId = new Map(base.map((c) => [c.id, c]));
+  const out = [...base], idMap = {}, newIds = new Map(); let added = 0, renamed = 0, same = 0;
+  for (const c of incoming) {
+    if (skipSame && byId.has(c.id) && sameCard(byId.get(c.id), c)) { same++; idMap[c.id] ??= c.id; continue; }
+    const id = freeId(c.id, taken); taken.add(id);
+    const card = id === c.id ? c : { ...c, id };
+    if (id !== c.id) renamed++;
+    idMap[c.id] ??= id; out.push(card); byId.set(id, card); added++;
+    newIds.set(c, id);
+  }
+  return { list: out, added, renamed, same, idMap, newIds };
+}
+const mergeNote = (r) => `${r.added}枚を追加しました${r.renamed ? `。同じIDが既にあった${r.renamed}枚は上書きせず、IDの後ろに _2 などを付けて別のカードとして追加しました` : ''}${r.same ? `。まったく同じ内容のカード${r.same}枚は登録済みのため取り込んでいません` : ''}`;
+
 function csvTab(body) {
   body.innerHTML = `<p class="muted">1行目に見出し(列名)、2行目から1行1枚のカードを書きます。Excel・Googleスプレッドシートで作って「CSV形式で保存」したファイルや、表をそのままコピーした内容(タブ区切り)も読み込めます。</p>
     <table class="ctable"><thead><tr><th>列名</th><th>内容</th><th>例</th></tr></thead><tbody>
@@ -912,13 +931,13 @@ function csvTab(body) {
       <tr><td>effects</td><td>自動処理する効果(書き方は下)</td><td>登場時:ko(maxPower=2000)</td></tr>
       <tr><td>text</td><td>効果テキスト(表示だけ。自動処理しない効果はここへ)</td><td>【登場時】カード1枚を引く。</td></tr>
     </tbody></table>
-    <div class="panel" style="margin:10px 0"><b>画像付きバックアップ</b> <span class="muted">CSVには画像が入らないので、画像も含めて残したいときはこちらを使います(カード・画像・保存したデッキをまとめて1つのファイルに保存)。画像は ${imageCount()} 枚保存されています${imgPersistent ? '' : '(このブラウザでは画像を永続保存できないため、閉じると消えます)'}。CSVを読み込んでも、同じIDのカードの画像はそのまま残ります。</span><br>
+    <div class="panel" style="margin:10px 0"><b>画像付きバックアップ</b> <span class="muted">CSVには画像が入らないので、画像も含めて残したいときはこちらを使います(カード・画像・保存したデッキをまとめて1つのファイルに保存)。画像は ${imageCount()} 枚保存されています${imgPersistent ? '' : '(このブラウザでは画像を永続保存できないため、閉じると消えます)'}。読み込んでも、今あるカードや画像は上書きされません(同じIDのカードは別IDで追加)。</span><br>
       <button class="primary" id="bk">バックアップを保存</button> 読み込み <input type="file" id="bkin" accept=".json,application/json"> <span id="bkmsg"></span>
       <textarea id="bkout" class="json" style="height:100px;display:none"></textarea></div>
     <details style="margin:8px 0"><summary>effects 列の書き方</summary><pre class="help">${esc(EFFECT_HELP)}</pre></details>
     <div class="panel" style="margin-top:10px">
       <b>読み込み</b> <input type="file" id="file" accept=".csv,.tsv,.txt,text/csv">
-      <label class="chk"><input type="radio" name="mode" value="merge" checked>今のカードに追加(同じIDは上書き)</label>
+      <label class="chk"><input type="radio" name="mode" value="merge" checked>今のカードに追加(同じIDがあっても上書きしません)</label>
       <label class="chk"><input type="radio" name="mode" value="replace">全部置き換え</label>
       <textarea class="json" id="csv" style="height:260px" placeholder="ここにCSVを貼り付けるか、上でファイルを選んでください"></textarea>
       <div><button class="primary" id="imp">読み込む</button><button id="exp">今のカードをCSVで表示</button><button id="copy">コピー</button><span id="cmsg"></span></div>
@@ -942,13 +961,23 @@ function csvTab(body) {
       const x = JSON.parse(await f.text());
       if (x.format !== 'opcg-sim-backup' || !Array.isArray(x.cards)) throw new Error('バックアップファイルではありません');
       for (const c of x.cards) if (!c.id || !c.name || !c.type || !Array.isArray(c.colors)) throw new Error('カードデータが壊れています');
-      commitCards(x.cards);
+      const cards = x.cards;
+      const r = mergeNoOverwrite(CARDS, cards);
+      commitCards(r.list);
       let n = 0;
-      for (const [id, v] of Object.entries(x.images || {})) if (isImageData(v)) { await setImage(id, v); n++; }
+      const imgs = x.images || {};
+      for (const c of cards) {
+        const v = imgs[c.id]; if (!isImageData(v)) continue;
+        const nid = r.newIds.get(c);
+        if (nid) { await setImage(nid, v); n++; }
+        else if (!getImage(c.id)) { await setImage(c.id, v); n++; } // 同じ内容で画像だけ無い場合は補う
+        else if (!getImage(c.id)) { await setImage(c.id, v); n++; } // 同じ内容で画像だけ無い場合は補う
+      }
       const decks = loadDecks(); const names = new Set(decks.map((d) => d.name));
-      const add = (x.decks || []).filter((d) => d && d.name && !names.has(d.name) && Array.isArray(d.cards));
+      const add = (x.decks || []).filter((d) => d && d.name && !names.has(d.name) && Array.isArray(d.cards))
+        .map((d) => ({ ...d, leader: r.idMap[d.leader] || d.leader, cards: d.cards.map((id) => r.idMap[id] || id) }));
       saveDecks([...decks, ...add]);
-      $('#bkmsg').innerHTML = ` <span class="ok">カード${x.cards.length}枚・画像${n}枚・デッキ${add.length}個を読み込みました</span>`;
+      $('#bkmsg').innerHTML = ` <span class="ok">${mergeNote(r)}。画像${n}枚・デッキ${add.length}個も読み込みました</span>`;
       app.querySelector('h2 .muted').textContent = `(現在 ${CARDS.length} 枚 / このブラウザに保存)`;
     } catch (err) { $('#bkmsg').innerHTML = ` <span class="err">読み込み失敗: ${esc(err.message)}</span>`; }
   });
@@ -965,13 +994,10 @@ function csvTab(body) {
       const { cards, errors } = cardsFromCSV($('#csv').value);
       $('#cerr').innerHTML = errors.map((e) => `<div class="err">・${esc(e)}</div>`).join('');
       if (!cards.length) { $('#cmsg').innerHTML = ' <span class="err">読み込めるカードがありませんでした</span>'; return; }
-      const dup = cards.length - new Set(cards.map((c) => c.id)).size;
-      let list;
-      if (body.querySelector('[name=mode]:checked').value === 'replace') list = cards;
-      else { const ids = new Set(cards.map((c) => c.id)); list = [...CARDS.filter((c) => !ids.has(c.id)), ...cards]; }
-      const seen = new Set(); list = list.reverse().filter((c) => !seen.has(c.id) && seen.add(c.id)).reverse();
-      commitCards(list);
-      $('#cmsg').innerHTML = ` <span class="ok">${cards.length}枚を読み込みました(合計${CARDS.length}枚)${errors.length ? `。${errors.length}行はエラーのため読み込んでいません` : ''}${dup ? `。CSV内で重複したID ${dup}件は後の行を使いました` : ''}</span>`;
+      const replace = body.querySelector('[name=mode]:checked').value === 'replace';
+      const r = mergeNoOverwrite(replace ? [] : CARDS, cards);
+      commitCards(r.list);
+      $('#cmsg').innerHTML = ` <span class="ok">${mergeNote(r)}(合計${CARDS.length}枚)${errors.length ? `。${errors.length}行はエラーのため読み込んでいません` : ''}</span>`;
       app.querySelector('h2 .muted').textContent = `(現在 ${CARDS.length} 枚 / このブラウザに保存)`;
     } catch (e) { $('#cmsg').innerHTML = ` <span class="err">エラー: ${esc(e.message)}</span>`; }
   };
@@ -1059,13 +1085,15 @@ function imageTab(body) {
   $('#oadd').onclick = async () => {
     const pick = ocrState.rows.filter((r) => r._on);
     const good = [], bad = [];
-    for (const r of pick) { try { const c = rowToCard(r); good.push(c); if (r._img && !r._noImg) await setImage(c.id, r._img); } catch (e) { bad.push(r); } }
+    const imgOf = new Map();
+    for (const r of pick) { try { const c = rowToCard(r); good.push(c); if (r._img && !r._noImg) imgOf.set(c, r._img); } catch (e) { bad.push(r); } }
     if (!good.length) { $('#oaddmsg').innerHTML = ' <span class="err">追加できる行がありません(赤い行はエラーを直してください)</span>'; return; }
-    const ids = new Set(good.map((c) => c.id));
-    commitCards([...CARDS.filter((c) => !ids.has(c.id)), ...good]);
+    const m = mergeNoOverwrite(CARDS, good, { skipSame: false }); // 画像から読んだカードは絵違いの可能性があるので必ず別カードとして追加
+    for (const c of good) { const img = imgOf.get(c); if (img) await setImage(m.newIds.get(c), img); }
+    commitCards(m.list);
     ocrState.rows = ocrState.rows.filter((r) => !r._on || bad.includes(r));
     drawRows();
-    $('#oaddmsg').innerHTML = ` <span class="ok">${good.length}枚を追加しました(同じIDは上書き)。合計${CARDS.length}枚${bad.length ? `。エラーの${bad.length}行は表に残しています` : ''}</span>`;
+    $('#oaddmsg').innerHTML = ` <span class="ok">${mergeNote(m)}。合計${CARDS.length}枚${bad.length ? `。エラーの${bad.length}行は表に残しています` : ''}</span>`;
     app.querySelector('h2 .muted').textContent = `(現在 ${CARDS.length} 枚 / このブラウザに保存)`;
   };
   $('#ocsv').onclick = () => { const t = $('#ocsvout'); t.style.display = ''; t.value = rowsToCSV(ocrState.rows); t.select(); };
