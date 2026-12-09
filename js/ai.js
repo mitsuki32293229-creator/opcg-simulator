@@ -25,6 +25,7 @@ function decideMain(g, pi) {
   const plays = acts.filter((a) => a.type === 'play').map((a) => ({ a, c: byUid(a.uid) })).filter(({ c }) => {
     if (c.card.type === 'event') {
       const e = c.card.effects.find((e) => e.when === 'main');
+      if (!e) return false; // 手動処理の効果はCPUは使わない
       return e.actions.every((ac) => usefulAction(g, pi, ac));
     }
     if (c.card.type === 'stage') return !p.stage;
@@ -35,6 +36,7 @@ function decideMain(g, pi) {
 
   // 2) 起動メイン
   const acts2 = acts.filter((a) => a.type === 'activate').filter((a) => {
+    if (a.effect === 'manual') return false;
     const x = byUid(a.uid); const e = x.card.effects[a.effect];
     return e.actions.every((ac) => usefulAction(g, pi, ac));
   });
@@ -87,6 +89,7 @@ function chooseOption(g, pi, req) {
   const opts = req.options;
   const b = g.battle;
   switch (req.kind) {
+    case 'manualOp': return null;
     case 'koTarget': case 'bounceTarget': case 'restTarget':
       return [...opts].sort((x, y) => value(y) - value(x))[0];
     case 'trashForSpace': case 'discard':

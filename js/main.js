@@ -5,6 +5,7 @@ import { cardsFromCSV, cardsToCSV, rowToCard, effectsToString, parseEffects } fr
 import { getRoom, Link, randCode } from './net.js';
 import { getSampler, claudeSampler, getApiKey, setApiKey, readCardImage, checkRow, rowsToCSV } from './ocr.js';
 import { initImages, getImage, setImage, deleteImage, renameImage, toCardImage, allImages, setTempImage, clearTempImages, imageCount, isImageData, persistent as imgPersistent } from './images.js';
+import { textToEffects } from './autofx.js';
 import { validateDeck, prebuiltDecks, loadDecks, saveDecks, DECK_SIZE, MAX_COPIES, unlimited } from './deck.js';
 
 const app = document.getElementById('app');
@@ -30,7 +31,10 @@ function loadCards() {
   } catch {}
   return [];
 }
-function normalize(c) { const x = { keywords: [], effects: [], counter: 0, cost: 0, power: 0, colors: [], ...c }; x.colors = normColors(x.colors); return x; }
+function normalize(c) { const x = { keywords: [], effects: [], counter: 0, cost: 0, power: 0, colors: [], ...c }; x.colors = normColors(x.colors);
+  // 効果の書き方(effects)が空でテキストがあるときは、テキストからよくある効果を自動で読み取る
+  if (!x.effects.length && x.text) { try { const e = textToEffects(x.text); if (e.length) { x.effects = e; x.autoFx = true; } } catch {} }
+  return x; }
 function setCards(list) { CARDS = list.map(normalize); DB = new Map(CARDS.map((c) => [c.id, c])); }
 const NO_CARDS = () => `<div class="panel notice"><b>カードがまだ登録されていません。</b><br>「カードデータ」画面で、カード画像の読み取り・CSVの読み込み・入力フォームからカードを追加してください。対戦するには、リーダー1枚と同じ色のカード50枚(同名4枚まで)が必要です。<br><button class="primary" data-go2="carddata">カードデータ画面へ</button></div>`;
 const bindGo2 = () => app.querySelectorAll('[data-go2]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go2)));
@@ -222,10 +226,13 @@ function newBattleUi(opts) {
     if (ui.onResign && g.phase !== 'over') center += `<div style="text-align:right"><button id="resign">投了する</button></div>`;
     if (ui.pendingChoice) {
       const { req } = ui.pendingChoice;
-      const offField = req.options.filter((o) => !g.onField(o));
+      const isOp = (o) => String(o.card.id).startsWith('op:');
+      const ops = req.options.filter(isOp);
+      const offField = req.options.filter((o) => !g.onField(o) && !isOp(o));
       center += `<div class="prompt"><div>${esc(req.prompt)}</div>
-        ${offField.length ? `<div class="opts">${offField.map((o) => cardHtml(o.card, { inst: o, g, cls: 'option', small: true })).join('')}</div>` : '<div class="muted">青枠のカードをクリックして選択</div>'}
-        ${req.optional ? '<button id="skip">選ばない / 使わない</button>' : ''}</div>`;
+        ${ops.length ? `<div class="opbtns">${ops.map((o) => `<button data-op="${o.uid}">${esc(o.card.name)}</button>`).join('')}</div>`
+          : offField.length ? `<div class="opts">${offField.map((o) => cardHtml(o.card, { inst: o, g, cls: 'option', small: true })).join('')}</div>` : '<div class="muted">青枠のカードをクリックして選択</div>'}
+        ${req.optional ? `<button id="skip" ${ops.length ? 'class="primary"' : ''}>${req.kind === 'manualOp' ? '処理を終える' : '選ばない / 使わない'}</button>` : ''}</div>`;
     }
     if (ui.pendingConfirm) {
       const { req } = ui.pendingConfirm;
@@ -245,7 +252,8 @@ function newBattleUi(opts) {
         if (a.type === 'play') label = `${selInst.card.type === 'event' ? '発動' : selInst.card.type === 'stage' ? 'ステージを出す' : '登場'}(コスト${selInst.card.cost})`;
         if (a.type === 'attachDon') label = 'ドン!!を1枚付与';
         if (a.type === 'attack') { const t = g.findOnField(a.target); label = `アタック → ${t === op.leader ? '相手リーダー' : '「' + t.card.name + '」'}(${g.power(t)})`; }
-        if (a.type === 'activate') label = '起動メインを使う';
+        if (a.type === 'activate') label = a.effect === 'manual' ? '起動メインを使う(手で処理)' : '起動メインを使う';
+        if (a.type === 'manual') label = 'その他の効果を手で処理する';
         return `<button data-act="${i}">${esc(label)}</button>`;
       }).join('');
       if (mine.some((a) => a.type === 'attachDon') && me.donActive > 1) actions += `<button data-act="allDon">ドン!!を全部(${me.donActive}枚)付与</button>`;
@@ -282,6 +290,7 @@ function newBattleUi(opts) {
     bindTooltip(app, (el) => ({ inst: el.dataset.uid ? findAny(+el.dataset.uid) : null, g }));
     app.querySelector('#endTurn')?.addEventListener('click', () => resolveMain({ type: 'end' }));
     app.querySelector('#skip')?.addEventListener('click', () => resolveChoice(null));
+    app.querySelectorAll('[data-op]').forEach((b) => b.addEventListener('click', () => onCardClick(+b.dataset.op)));
     app.querySelector('#yes')?.addEventListener('click', () => resolveConfirm(true));
     app.querySelector('#no')?.addEventListener('click', () => resolveConfirm(false));
     app.querySelector('#again')?.addEventListener('click', () => ui.onAgain());
