@@ -1,6 +1,7 @@
 import { effectText, KEYWORD_LABEL, COLORS, normColors } from './cards.js';
 import { Game } from './engine.js';
 import { CpuController } from './ai.js';
+import { OldCpu } from './ai_classic.js';
 import { cardsFromCSV, cardsToCSV, rowToCard, effectsToString, parseEffects } from './csv.js';
 import { getRoom, Link, randCode } from './net.js';
 import { getSampler, claudeSampler, getApiKey, setApiKey, readCardImage, checkRow, rowsToCSV } from './ocr.js';
@@ -147,6 +148,7 @@ function renderSetup() {
     <p>あなたのデッキ<br><select id="myDeck" style="width:100%">${opts}</select></p>
     <p>CPUのデッキ<br><select id="cpuDeck" style="width:100%"><option value="-1">ランダム</option>${opts}</select></p>
     <p>先攻・後攻<br><select id="first"><option value="r">ランダム</option><option value="0">先攻</option><option value="1">後攻</option></select></p>
+    <p>CPUの強さ<br><select id="level"><option value="easy">よわい</option><option value="classic">ふつう</option><option value="hard" selected>つよい</option></select></p>
     <p>CPUの速さ<br><select id="speed"><option value="1200">ゆっくり</option><option value="700" selected>ふつう</option><option value="250">はやい</option></select></p>
     <button class="big primary" id="start" ${decks.length ? '' : 'disabled'}>対戦開始</button>
     ${decks.length ? '' : (CARDS.length ? '<p class="err">使えるデッキがありません。デッキ構築で50枚のデッキを作成してください。</p><button data-go2="builder">デッキ構築へ</button>' : NO_CARDS())}
@@ -156,7 +158,7 @@ function renderSetup() {
     const my = decks[+app.querySelector('#myDeck').value];
     let ci = +app.querySelector('#cpuDeck').value; if (ci < 0) ci = Math.floor(Math.random() * decks.length);
     const f = app.querySelector('#first').value;
-    startBattle({ my, cpu: decks[ci], first: f === 'r' ? undefined : +f, delay: +app.querySelector('#speed').value });
+    startBattle({ my, cpu: decks[ci], first: f === 'r' ? undefined : +f, delay: +app.querySelector('#speed').value, level: app.querySelector('#level').value });
   };
 }
 
@@ -167,7 +169,7 @@ const STEP = { attack: 'アタック', block: 'ブロック', counter: 'カウ�
 function startBattle(cfg) {
   const ui = newBattleUi({ oppLabel: 'CPU', onAgain: () => startBattle(cfg) });
   const g = new Game({
-    cardDb: DB, decks: [cfg.my, cfg.cpu], controllers: [humanController(ui), new CpuController({ delay: cfg.delay })],
+    cardDb: DB, decks: [cfg.my, cfg.cpu], controllers: [humanController(ui), (cfg.level === 'classic' ? new OldCpu({ delay: cfg.delay }) : new CpuController({ delay: cfg.delay, level: cfg.level || 'hard' }))],
     names: ['あなた', 'CPU'], firstPlayer: cfg.first, onUpdate: () => ui.render(),
   });
   ui.g = g;
